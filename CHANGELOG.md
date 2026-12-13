@@ -5,6 +5,19 @@ preserved below exactly as it was written in ROADMAP.md (running notes, newest a
 
 <!-- NEW-ENTRIES -->
 
+## v7.8 — 2026-12-13
+
+A visual identity for the interface: **War Table**. The UI was GitHub's dark palette, the system font, rounded cards and emoji on every button, the stock look of generated web apps. It now looks like a commander's map table to match the painted board.
+
+- **Palette:** walnut and leather chrome with brass hairlines; parchment sheets for anything you read (popups, tower and hero cards, tooltips, the tour, title-screen map cards) in ink; oxblood for the main action on a surface (Play, Close, map Play buttons). Semantic colors (gold, lives, essence, aether, astral) are retuned to sit on both leather and paper. Runtime colors written into popups as raw hex are darkened on paper so they stay legible.
+- **Type:** IM Fell English SC (old-print small caps) for titles, headings, primary buttons and the board's banners and boss bar; Alegreya Sans for everything else, with lining tabular figures in the stats. Both are embedded in the file (about 170 KB), so the look is the same offline and on every device. Licenses are in THIRD_PARTY.md.
+- **Shapes:** square corners with double rules instead of rounded cards; section headings run into a brass rule.
+- **No emoji in the interface:** removed from buttons, menu labels, popup titles, toasts and banners (a small `plain()` filter covers the generated text). Locks become text. The perfect-wave streak shows as "streak N" beside the wave count. Game data keeps its icons, and the real art (class emblems, currency icons, board) is unchanged.
+- **Title screen:** a lamp-lit table with a large display title; map previews are drawn as ink routes on parchment.
+- The default theme is now called War Table (still the `obsidian` key, so saves match). The other theme presets and colorblind mode still apply, including inside parchment popups. The app manifest and browser theme color follow the new walnut.
+
+Checked: title screen, in-game, Prestige and Rifts popups, a selected tower, and the Deep Frost preset all render. Console is clean, and all 11 bots report 0 findings.
+
 ## v7.7 — 2026-12-13
 
 Fixes the post-Tier-5 runaway found by the v7.6 endgame sims, and re-tunes the rift ladder per map.
