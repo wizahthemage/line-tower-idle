@@ -436,7 +436,7 @@
 </div>
 
 <div id="topbar">
-  <div class="title">Line Tower Idle <small>v7.5</small></div>
+  <div class="title">Line Tower Idle <small>v7.6</small></div>
   <div class="topbar-controls">
     <button id="btn-skip">Skip ▸</button>
     <button id="btn-speed">1× Speed</button>
@@ -568,6 +568,7 @@ function mapSaveKey(id) { return SAVE_KEY + "_" + id; }
 const ACCOUNT_FIELDS = [
   "soundEnabled", "autoPauseOnFail", "showGoldPops", "heroEnabled",
   "colorblindMode", "uiScale", "theme", "hideAttackEffects", "showGrid", "heroGender", "musicLevel",
+  "mastery", // v7.6: map mastery stars are account-wide, so their bonus applies on every map
 ];
 
 // ---------- helpers ----------
@@ -1173,7 +1174,7 @@ function strongestHit() {
 }
 // damage multiplier from artifacts that applies to EVERY source, DoT ticks included
 function takenMult(cr) {
-  let m = 1;
+  let m = masteryMult(); // map mastery (v7.6): +10% damage per star, from every source
   if (cr.boss && ap("crusader")) m *= ART_FX.bossTaken(ap("crusader"));
   if (ap("demonologist") && cr.dots && cr.dots.some((d) => d.kind === "curse")) m *= ART_FX.pactTaken(ap("demonologist"));
   return m;
@@ -1695,6 +1696,12 @@ function freshState() {
     theme: "obsidian",   // one of THEME_PRESETS — recolors chrome (bg/panel/line/text) + the primary accent
     colorblindMode: false, // remaps red/green-reliant colors (HP bar, DoT rings, +/- text) to a blue/orange-safe palette
     heroGender: "male", // "male" | "female" — selects HERO_SPRITE_IMAGES vs HERO_SPRITE_IMAGES_FEMALE for the board hero token
+    streak: 0,          // perfect-wave streak (v7.6): consecutive waves with no leak → bonus gold
+    waveLeaked: false,
+    riftTier: 1,        // tier the next rift opens at (v7.6)
+    riftBest: 0,        // highest rift tier cleared on this map
+    capstoneWins: 0,    // times the Oblivion was defeated on this map
+    mastery: {},        // ACCOUNT-wide: mapId -> stars (1 = mastered, 2 = mastered on Hard)
     heroPath: [],       // classes ascended through this climb, in order — the hero re-climbs it after resets (followHeroPath)
     uiScale: 1,          // 0.9–1.5 — panel/text zoom + canvas HUD font multiplier
     mapId: "straight",   // one of MAPS — which path layout is active; survives every reset tier
@@ -1837,7 +1844,7 @@ function dmgMult() {
   const dm = dailyMod();
   return (1 + essenceBonus() + astralDmgBonus() + totalArtifactBonus()) * ((dm && dm.dmg) || 1);
 }
-function incomeMult() { return (1 + essenceBonus()) * (1 + aetherGoldBonus()); } // all gold earning uses this
+function incomeMult() { return (1 + essenceBonus()) * (1 + aetherGoldBonus()) * masteryMult(); } // all gold earning uses this
 // three tiers of "send" units — each adds flat income and drops that monster on your lane.
 // higher tiers are a bit more gold-efficient and give tougher (higher-bounty) creeps.
 const SEND_TYPES = {
@@ -1944,7 +1951,7 @@ function failsafeVolleyChance() { return constLv("verdantFailsafe") * 0.02; } //
 // the wave. With a flat 1 life each, any shield/life regen above that made the base immortal and
 // the wave counter a clock (found by the pacing simulator). Scaling with the wave keeps late leaks
 // dangerous without changing the economy or creep counts. Unchanged before wave 25.
-function leakDamage(cr) { return (cr.boss ? 5 : 1) * (1 + Math.floor((G.wave || 1) / 25)); }
+function leakDamage(cr) { return (cr.capstone ? 10 : cr.boss ? 5 : 1) * (1 + Math.floor((G.wave || 1) / 25)) * (diff().leak || 1); }
 function dealLeakDamage(amount) {
   if (Math.random() < spellwardChance()) {
     floats.push({ x: heroPos().x, y: heroPos().y - 0.6, vy: 1.0, life: 1.0, max: 1.0, text: "🛡️ Warded!", color: "#a371f7" });
@@ -2127,7 +2134,7 @@ function updateAutomation(dt) {
   if (autoOn("autoRebuild") && G.autoRebuildThreshold > 0 && pendingEssence() >= G.autoRebuildThreshold) doPrestige();
   // riftReady() already requires the cooldown (RIFT_COOLDOWN = 120s) to have fully elapsed,
   // so this fires "every 120s, as soon as you're able to" with no extra timer needed here.
-  if (autoOn("autoRift") && riftReady()) triggerRift();
+  if (autoOn("autoRift") && riftReady()) triggerRift(autoRiftTier());
 }
 function towerCost(type) {
   const def = TOWER_TYPES[type];
@@ -2248,18 +2255,18 @@ let MOMENTUM_HALFLIFE = 500; // seconds of runElapsed to reach half of MOMENTUM_
 function momentumMult() { const t = G.runElapsed || 0; return 1 + MOMENTUM_CAP * t / (t + MOMENTUM_HALFLIFE); }
 function pendingEssence() {
   // essence you'd gain on prestige, based on lifetime gold earned this run
-  return clampGain(Math.floor(Math.pow(G.totalEarned / 1000, GAIN_EXPONENT) * shopEssenceGainMult() * momentumMult()));
+  return clampGain(Math.floor(Math.pow(G.totalEarned / 1000, GAIN_EXPONENT) * shopEssenceGainMult() * momentumMult() * (diff().gain || 1)));
 }
 function pendingAether() {
   // aether you'd gain on Transcend, based on lifetime essence ever earned
-  return clampGain(Math.floor(Math.pow((G.essenceEarned || 0) / 50, GAIN_EXPONENT) * astralAetherGainMult() * momentumMult()));
+  return clampGain(Math.floor(Math.pow((G.essenceEarned || 0) / 50, GAIN_EXPONENT) * astralAetherGainMult() * momentumMult() * (diff().gain || 1)));
 }
 function pendingAstral() {
   // astral you'd gain on Ascend Beyond, based on lifetime aether ever earned.
   // Gate is deliberately lower than a naive "aether:essence ratio" would suggest — the
   // longer you wait, the bigger your aetherEarned (and its gold bonus) grows, and the
   // more it hurts to lose. Ascending sooner keeps the trade bearable.
-  return clampGain(Math.floor(Math.pow((G.aetherEarned || 0) / 25, GAIN_EXPONENT) * momentumMult()));
+  return clampGain(Math.floor(Math.pow((G.aetherEarned || 0) / 25, GAIN_EXPONENT) * momentumMult() * (diff().gain || 1)));
 }
 
 // ---------- economy actions ----------
@@ -2352,6 +2359,105 @@ function doBuildTowerAt(type, c, r) {
 const TOWER_LIMIT_BASE = 16;
 function towerCount() { return Object.keys(G.towers).length; }
 function towerLimit() { return TOWER_LIMIT_BASE + 2 * (heroTierNow() - 1) + 2 * shopLv("towerSlots"); }
+// ---------- perfect-wave streak (v7.6) ----------
+// Each wave that passes without a leak adds +1% gold from kills, up to +25%. Any leak resets it.
+const STREAK_STEP = 0.01, STREAK_CAP = 0.25;
+function streakMult() { return 1 + Math.min(STREAK_CAP, (G.streak || 0) * STREAK_STEP); }
+function breakStreak() {
+  G.waveLeaked = true;
+  if ((G.streak || 0) >= 10) toast("💔 Perfect streak lost at " + G.streak + " waves", "#f0883e");
+  G.streak = 0;
+}
+
+// ---------- the post-Tier-5 ladder (v7.6) ----------
+// Rift tiers → the Oblivion → map mastery. Rifts get numbered tiers (each ×1.6 HP, +50% shards,
+// a one-time shard bonus the first time you clear it). Clearing Rift Tier 5 on a map unlocks the
+// Oblivion there: a three-phase capstone boss. Beating it masters that map (★, or ★★ on Hard),
+// and every star is a permanent +10% damage and gold on EVERY map.
+// Each tier is a FIXED target: a wave-(RIFT_WAVE0 + RIFT_WAVE_STEP×tier) creep ×RIFT_HP_MULT, scaled
+// by difficulty. Before v7.6 rift HP followed your current wave, so a rift opened right after a
+// prestige reset was trivial and one opened at your wall was hopeless: no ladder could sit on that.
+// Calibrated (v7.6 pacing sims): a Tier-5 board holding its wall can kill a ~20x boss of roughly
+// wave 400 by ~50 min, 465 by ~90 min, 480 by ~150 min, 575 by ~240 min. So Rift Tier 5 (wave 460)
+// lands around 1.5-2 h and the Oblivion (wave 500 plus its resistance phases) around 3-4 h.
+const RIFT_WAVE0 = 260, RIFT_WAVE_STEP = 40, RIFT_HP_MULT = 20, RIFT_TIER_MAX = 30, OBLIVION_UNLOCK_TIER = 5, OBLIVION_TIER_EQUIV = 6, MASTERY_STEP = 0.1;
+function masteryStars() {
+  if (G.daily) return 0; // the Daily Challenge stays a level playing field
+  let n = 0; for (const k in (G.mastery || {})) n += G.mastery[k] || 0;
+  return n;
+}
+function masteryMult() { return 1 + MASTERY_STEP * masteryStars(); }
+function riftTierWave(t) { return RIFT_WAVE0 + RIFT_WAVE_STEP * t; }
+function riftTierHp(t) { return creepHp(riftTierWave(t)) * RIFT_HP_MULT; }
+function oblivionUnlocked() { return (G.riftBest || 0) >= OBLIVION_UNLOCK_TIER; }
+function bossAlive() { return creeps.some((c) => c.hp > 0 && (c.rift || c.capstone)); }
+function summonOblivion() {
+  if (!oblivionUnlocked()) { toast("Clear Rift Tier " + OBLIVION_UNLOCK_TIER + " on this map first", "#f85149"); return; }
+  if (bossAlive()) { toast("A rift boss is already on the board!", "#f85149"); return; }
+  if ((G.riftCd || 0) > 0) { toast("Rifts still recharging (" + Math.ceil(G.riftCd) + "s)", "#f85149"); return; }
+  const hp = riftTierHp(OBLIVION_TIER_EQUIV);
+  const start = pathPointAt(activeMap(), 0);
+  creeps.push({
+    x: start.x, y: start.y, dist: 0, hp, maxHp: hp,
+    speed: creepSpeed(G.wave) * 0.32,
+    bounty: creepBounty(G.wave) * 60,
+    slowT: 0, slowAmt: 0, dots: [], boss: true, wobble: 0,
+    capstone: true, phase: 1, affix: "armored", color: "#6e40c9",
+  });
+  G.riftCd = RIFT_COOLDOWN;
+  showBanner("☠️ The Oblivion rises: phase 1 resists Physical", "#a371f7", 3200);
+  sfxRiftOpen();
+  refreshSide();
+}
+// phases at 2/3 and 1/3 HP: swaps its resistance and calls an escort pack, then speeds up
+function updateOblivion(cr) {
+  const frac = cr.hp / cr.maxHp, want = frac > 2 / 3 ? 1 : frac > 1 / 3 ? 2 : 3;
+  if (want <= cr.phase) return;
+  cr.phase = want;
+  if (want === 2) { cr.affix = "runed"; showBanner("☠️ Phase 2: the Oblivion now resists Magic", "#79c0ff", 2600); }
+  else { cr.affix = null; cr.speed *= 1.5; showBanner("☠️ Final phase: no resistances, but it's faster!", "#f85149", 2600); }
+  for (let i = 0; i < 6; i++) G.spawnQueue.push({ boss: false, hpMult: 4, bountyMult: 2 });
+  sfxBossWave();
+}
+function onOblivionDefeated() {
+  G.capstoneWins = (G.capstoneWins || 0) + 1;
+  const shards = Math.max(10, Math.floor(10 + G.wave / 10));
+  for (const cur of ["ember", "arcane", "verdant"]) earn(cur, shards);
+  let newStars = 0;
+  if (!G.daily) {
+    if (!G.mastery) G.mastery = {};
+    const stars = G.difficulty === "hard" ? 2 : 1;
+    if ((G.mastery[G.mapId] || 0) < stars) { newStars = stars - (G.mastery[G.mapId] || 0); G.mastery[G.mapId] = stars; }
+  }
+  save();
+  showBanner("🏆 The Oblivion is defeated!", "#ffcf4a", 3500);
+  openVictory(shards, newStars);
+}
+function masteryLine() {
+  return Object.keys(MAPS).map((id) => {
+    const s = (G.mastery || {})[id] || 0;
+    return `${getMapData(id).name} ${s >= 2 ? "★★" : s === 1 ? "★☆" : "☆☆"}`;
+  }).join(" · ");
+}
+function openVictory(shards, newStars) {
+  openMenuModal("🏆 Victory", (body) => {
+    const st = G.stats || {}, node = CLASS_TREE[G.heroClass] || {};
+    const mins = Math.round((st.activeSec || 0) / 60);
+    const first = G.capstoneWins === 1;
+    body.innerHTML = `<div style="font-size:13px;line-height:1.6;">
+      <p style="margin:0 0 8px;font-size:15px;"><b>${first ? "You defeated the Oblivion on " + getMapData(G.mapId).name + "." : "The Oblivion falls again (" + G.capstoneWins + " wins on this map)."}</b></p>
+      <p style="margin:0 0 8px;color:var(--dim);">${node.icon || ""} ${node.name || "Hero"} · wave ${fmt(G.wave)} (best ${fmt(st.bestWave || G.wave)}) · ${fmt(st.kills || 0)} kills · ${mins} min played on this map</p>
+      <p style="margin:0 0 8px;">Reward: <b>+${shards}</b> of each rift shard.${newStars ? ` <b style="color:var(--gold)">+${newStars} mastery star${newStars > 1 ? "s" : ""}!</b>` : ""}</p>
+      <p style="margin:0 0 4px;"><b>Map mastery</b> (account-wide, every map): ${masteryLine()}</p>
+      <p style="margin:0;color:var(--dim);">${masteryStars()} star${masteryStars() === 1 ? "" : "s"} = <b style="color:var(--text)">+${Math.round(MASTERY_STEP * masteryStars() * 100)}%</b> damage and gold everywhere. ${G.difficulty === "hard" ? "" : "Beat it on Hard for this map's second star. "}${masteryStars() >= 6 ? "Every map mastered on Hard. That's the whole game. Thank you for playing!" : "Master every map (on Hard for ★★) to finish the game."}</p>
+    </div>`;
+  });
+}
+// big centered message over the board (themed waves, bosses, the Oblivion); real-time fade
+function showBanner(text, color, ms) {
+  waveBanner = { text, color, dur: ms || 2200, until: now() + (ms || 2200) };
+}
+
 function tryBuildAt(c, r) {
   if (r < 0 || r >= ROWS || c < 0 || c >= COLS || isPathBlocked(c, r)) return;
   const key = c + "," + r;
@@ -2548,7 +2654,7 @@ function keepMeta() { return { essence: G.essence || 0, essenceEarned: G.essence
   shopLevels: G.shopLevels, automationsUnlocked: G.automationsUnlocked, automationsOn: G.automationsOn,
   autoRebuildThreshold: G.autoRebuildThreshold || 0, artifacts: G.artifacts,
   // Rift shards & Constellation Board levels are also permanent, never wiped by any reset
-  ember: G.ember || 0, arcane: G.arcane || 0, verdant: G.verdant || 0, constellation: G.constellation,
+  ember: G.ember || 0, arcane: G.arcane || 0, verdant: G.verdant || 0, constellation: G.constellation, riftBest: G.riftBest || 0, riftTier: G.riftTier || 1, capstoneWins: G.capstoneWins || 0, mastery: G.mastery || {},
   // hero survives Rebuild/Restart (conservative persistence); Transcend & Ascend Beyond still reset it
   heroClass: G.heroClass, heroLevel: G.heroLevel, heroPath: G.heroPath, heroTierStartLevel: G.heroTierStartLevel || 0, aetherSpentOnHero: G.aetherSpentOnHero || 0, astralSpentOnHero: G.astralSpentOnHero || 0 }; }
 function restoreMeta(m) { G.essence = m.essence; G.essenceEarned = m.essenceEarned; G.aether = m.aether; G.aetherEarned = m.aetherEarned; G.astral = m.astral || 0; G.astralEarned = m.astralEarned || 0; if (m.stats) G.stats = m.stats; if (m.achieved) G.achieved = m.achieved; if (m.difficulty) G.difficulty = m.difficulty; G.hardcore = m.hardcore; if (m.towersUnlocked) G.towersUnlocked = m.towersUnlocked; G.reachedT4 = m.reachedT4; G.reachedT5 = m.reachedT5;
@@ -2595,7 +2701,7 @@ function doTranscend() {
   const stats = G.stats, achieved = G.achieved, unlocked = G.towersUnlocked, t4 = G.reachedT4, t5 = G.reachedT5, arts = G.artifacts, artLvls = G.artifactLevels, heroPath = G.heroPath; // survive transcend
   const shopLv2 = G.shopLevels, autoUn = G.automationsUnlocked, autoOn2 = G.automationsOn, autoThresh = G.autoRebuildThreshold; // shop/automation survive transcend too
   const emberK = G.ember || 0, arcaneK = G.arcane || 0, verdantK = G.verdant || 0, constK = G.constellation; // rift shards & constellation survive too
-  const soundOn = G.soundEnabled, themePrefs = { theme: G.theme, colorblindMode: G.colorblindMode, uiScale: G.uiScale, mapId: G.mapId, difficulty: G.difficulty, hardcore: G.hardcore, showGrid: G.showGrid, autoPauseOnFail: G.autoPauseOnFail, showGoldPops: G.showGoldPops, heroEnabled: G.heroEnabled, hideAttackEffects: G.hideAttackEffects, heroGender: G.heroGender, musicLevel: G.musicLevel };
+  const soundOn = G.soundEnabled, themePrefs = { riftBest: G.riftBest || 0, riftTier: G.riftTier || 1, capstoneWins: G.capstoneWins || 0, mastery: G.mastery || {}, theme: G.theme, colorblindMode: G.colorblindMode, uiScale: G.uiScale, mapId: G.mapId, difficulty: G.difficulty, hardcore: G.hardcore, showGrid: G.showGrid, autoPauseOnFail: G.autoPauseOnFail, showGoldPops: G.showGoldPops, heroEnabled: G.heroEnabled, hideAttackEffects: G.hideAttackEffects, heroGender: G.heroGender, musicLevel: G.musicLevel };
   G = freshState();
   G.soundEnabled = soundOn;
   Object.assign(G, themePrefs);
@@ -2636,7 +2742,7 @@ function doAscendBeyond() {
   const stats = G.stats, achieved = G.achieved, unlocked = G.towersUnlocked, t4 = G.reachedT4, t5 = G.reachedT5, arts = G.artifacts, artLvls = G.artifactLevels, heroPath = G.heroPath; // survive
   const shopLv2 = G.shopLevels, autoUn = G.automationsUnlocked, autoOn2 = G.automationsOn, autoThresh = G.autoRebuildThreshold; // shop/automation survive too
   const emberK = G.ember || 0, arcaneK = G.arcane || 0, verdantK = G.verdant || 0, constK = G.constellation; // rift shards & constellation survive too
-  const soundOn = G.soundEnabled, themePrefs = { theme: G.theme, colorblindMode: G.colorblindMode, uiScale: G.uiScale, mapId: G.mapId, difficulty: G.difficulty, hardcore: G.hardcore, showGrid: G.showGrid, autoPauseOnFail: G.autoPauseOnFail, showGoldPops: G.showGoldPops, heroEnabled: G.heroEnabled, hideAttackEffects: G.hideAttackEffects, heroGender: G.heroGender, musicLevel: G.musicLevel };
+  const soundOn = G.soundEnabled, themePrefs = { riftBest: G.riftBest || 0, riftTier: G.riftTier || 1, capstoneWins: G.capstoneWins || 0, mastery: G.mastery || {}, theme: G.theme, colorblindMode: G.colorblindMode, uiScale: G.uiScale, mapId: G.mapId, difficulty: G.difficulty, hardcore: G.hardcore, showGrid: G.showGrid, autoPauseOnFail: G.autoPauseOnFail, showGoldPops: G.showGoldPops, heroEnabled: G.heroEnabled, hideAttackEffects: G.hideAttackEffects, heroGender: G.heroGender, musicLevel: G.musicLevel };
   G = freshState();
   G.soundEnabled = soundOn;
   Object.assign(G, themePrefs);
@@ -2680,11 +2786,16 @@ function waveInterval() { return Math.max(6, 14 - G.wave * 0.15) * shopWaveInter
 const DIFFICULTY = {
   easy:   { name: "Easy",   hp: 0.7, bounty: 0.85 },
   normal: { name: "Normal", hp: 1.0, bounty: 1.0 },
-  hard:   { name: "Hard",   hp: 1.6, bounty: 1.3 },
+  // Hard (v7.6): used to be +60% HP / +30% gold, which changed simulated time-to-Tier-5 by ~1 min.
+  // Now: double HP, faster creeps, double leak damage, less gold. Sims show the prestige economy
+  // absorbs most of that (~10-25% slower to Tier 5), so Hard's real weight is the endgame: the
+  // Oblivion scales with it, and beating it on Hard earns the map's second mastery star.
+  // (A +25% prestige-gain reward was tried and made Hard FASTER than Normal; removed.)
+  hard:   { name: "Hard",   hp: 2.0, bounty: 0.9, speed: 1.15, leak: 2 },
 };
 function diff() {
   const base = DIFFICULTY[G.difficulty] || DIFFICULTY.normal, m = dailyMod();
-  return m ? { name: base.name, hp: base.hp * (m.hp || 1), bounty: base.bounty * (m.bounty || 1) } : base;
+  return m ? Object.assign({}, base, { hp: base.hp * (m.hp || 1), bounty: base.bounty * (m.bounty || 1) }) : base;
 }
 // HP growth rate is deliberately set closer to creepBounty's 11%/wave than the old 15% —
 // see ROADMAP.md's "Difficulty curve" backlog entry for the wave-50+ investigation this
@@ -2709,7 +2820,7 @@ function waveExpSoftCap(wave, headroom, decay) {
 }
 function creepHp(wave) { return 20 * Math.pow(1.13, waveExpSoftCap(wave, 2626, 2000)) * diff().hp; }
 function creepBounty(wave) { return Math.max(2, Math.floor(4 * Math.pow(1.11, waveExpSoftCap(wave, 3606, 2000)) * diff().bounty)); }
-function creepSpeed(wave) { return 1.15 + Math.min(1.2, wave * 0.01); } // tiles/sec
+function creepSpeed(wave) { return (1.15 + Math.min(1.2, wave * 0.01)) * (diff().speed || 1); } // tiles/sec
 
 // ---------- named wave bosses (every 10th wave) — same shape as RIFT_BOSSES ----------
 // Each has its own HP/speed/bounty profile instead of a flat 12×/0.6×/10×, and the roster
@@ -2796,7 +2907,7 @@ function startWave() {
   G.waveTheme = theme;
   if (theme && (!waveBanner || now() > waveBanner.until - 600)) {
     const t = WAVE_THEMES[theme];
-    waveBanner = { text: `${t.icon} Wave ${G.wave}: ${t.name} — ${t.desc}`, color: t.color, until: now() + 2200 };
+    showBanner(`${t.icon} Wave ${G.wave}: ${t.name} — ${t.desc}`, t.color, 2200);
   }
 }
 // opts (from a wave's queue entry, v7.5): hpMult/bountyMult/speedMult shape the pack, affix forces
@@ -2818,7 +2929,7 @@ function spawnCreep(boss, wboss, opts) {
   if (o.size && o.size !== 1) cr.size = o.size;
   if (wboss) {
     cr.wboss = wboss;
-    toast(def.icon + " " + def.name + " approaches!", def.color);
+    showBanner(def.icon + " Wave " + G.wave + " boss: " + def.name, def.color, 2600);
   } else if (!boss) {
     if (o.affix) cr.affix = o.affix; else rollAffix(cr);
   }
@@ -2845,10 +2956,13 @@ const RIFT_BOSSES = {
   archer:  { name: "Thorn Stalker",   icon: "🍃", currency: "verdant" },
 };
 const RIFT_COOLDOWN = 120; // seconds between rift openings
-function riftReady() { return G.reachedT5 && (G.riftCd || 0) <= 0 && !creeps.some((c) => c.rift); }
-function triggerRift() {
+function riftReady() { return G.reachedT5 && (G.riftCd || 0) <= 0 && !bossAlive(); }
+// Auto-Rift (v7.6): pushes the next uncleared tier, but after a failed push it farms your best
+// cleared tier for 10 minutes before trying again, so it doesn't feed you a leak every 2 minutes.
+function autoRiftTier() { const b = G.riftBest || 0; return (G.riftPushCd || 0) > 0 ? Math.max(1, b) : Math.min(RIFT_TIER_MAX, b + 1); }
+function triggerRift(tierOverride) {
   if (!G.reachedT5) { toast("Reach a tier-5 (Astral) class first", "#f85149"); return; }
-  if (creeps.some((c) => c.rift)) { toast("A rift is already open!", "#f85149"); return; }
+  if (bossAlive()) { toast("A rift is already open!", "#f85149"); return; }
   if ((G.riftCd || 0) > 0) { toast("Rift still recharging (" + Math.ceil(G.riftCd) + "s)", "#f85149"); return; }
   const keys = Object.keys(RIFT_BOSSES);
   const weights = keys.map((k) => riftWeight(k));
@@ -2856,23 +2970,24 @@ function triggerRift() {
   let roll = Math.random() * totalWeight, key = keys[keys.length - 1];
   for (let i = 0; i < keys.length; i++) { if (roll < weights[i]) { key = keys[i]; break; } roll -= weights[i]; }
   const boss = RIFT_BOSSES[key], cur = boss.currency;
-  // toughness scales with how much you've invested in the Constellation Board — a fresh
-  // tier-5 board gets a much softer first rift (16×) than a maxed one (~72× at full
-  // investment), so the fight always stays proportional to your actual combat power
-  // instead of a flat number that trivializes once you're strong.
+  // toughness: a fixed target per rift tier (v7.6, see RIFT_WAVE0). Open rifts when your board
+  // is at its strongest in a run, not right after a reset.
   const investLv = totalConstellationLevels();
-  const hp = creepHp(G.wave) * (16 + investLv * 0.45);
+  // rift tiers (v7.6): each tier above 1 is ×1.6 HP and +50% shards
+  const tier = clamp(tierOverride || G.riftTier || 1, 1, Math.min(RIFT_TIER_MAX, (G.riftBest || 0) + 1));
+  const hp = riftTierHp(tier);
   const start = pathPointAt(activeMap(), 0);
   creeps.push({
     x: start.x, y: start.y, dist: 0, hp, maxHp: hp,
     speed: creepSpeed(G.wave) * 0.45,
     bounty: creepBounty(G.wave) * 15,
     slowT: 0, slowAmt: 0, dots: [], boss: true, wobble: Math.random() * 6.28,
-    rift: key, riftCurrency: cur, riftReward: Math.max(2, Math.floor(2 + G.wave / 20 + investLv / 25)),
+    rift: key, riftCurrency: cur, riftTier: tier,
+    riftReward: Math.floor(Math.max(2, Math.floor(2 + G.wave / 20 + investLv / 25)) * (1 + 0.5 * (tier - 1))),
     color: CURRENCIES[cur].color,
   });
   G.riftCd = RIFT_COOLDOWN;
-  toast("🌀 A rift tears open — " + boss.icon + " " + boss.name + " emerges!", CURRENCIES[cur].color);
+  showBanner("🌀 Rift Tier " + tier + ": " + boss.icon + " " + boss.name + " emerges!", CURRENCIES[cur].color, 2600);
   sfxRiftOpen();
   refreshSide();
 }
@@ -2913,6 +3028,7 @@ function updateCombat(dt) {
   // burst DPS that can outrace the regen over chip damage that can't
   for (const cr of creeps) {
     if (cr.hp > 0 && cr.wboss === "regenerator") cr.hp = Math.min(cr.maxHp, cr.hp + cr.maxHp * WAVE_BOSSES.regenerator.regenPerSec * dt);
+    if (cr.hp > 0 && cr.capstone) updateOblivion(cr);
   }
   // move creeps
   const map = activeMap();
@@ -2926,9 +3042,11 @@ function updateCombat(dt) {
     cr.wobble += dt * 6;
     if (cr.dist >= map.totalLen) {
       cr.hp = 0; cr.leaked = true;
+      if (cr.rift && (cr.riftTier || 1) > (G.riftBest || 0)) G.riftPushCd = 600; // a failed push: Auto-Rift farms for a while
       // Archer "Failsafe Volley": a chance the creep is sniped before it ever leaks at all —
       // no damage applied, no dealLeakDamage() call, it just never happened.
-      if (Math.random() >= failsafeVolleyChance()) dealLeakDamage(leakDamage(cr));
+      if (Math.random() >= failsafeVolleyChance()) { dealLeakDamage(leakDamage(cr)); breakStreak(); }
+      if (cr.capstone) toast("☠️ The Oblivion broke through. Strengthen your board and summon it again.", "#f85149");
     }
   }
   // collect dead
@@ -2937,7 +3055,7 @@ function updateCombat(dt) {
       cr.counted = true;
       if (G.stats) G.stats.kills++;
       onArtifactKill(cr);
-      const g = cr.bounty * incomeMult() * speedGoldMult();
+      const g = cr.bounty * incomeMult() * speedGoldMult() * streakMult();
       addGold(g);
       if (G.showGoldPops) floats.push({ x: cr.x, y: cr.y - 0.3, vy: 0.9, life: 0.9, max: 0.9, text: "+" + fmt(g) });
       if (cr.boss) sfxBossKill(); // covers both regular 10th-wave bosses and rift bosses
@@ -2947,7 +3065,18 @@ function updateCombat(dt) {
         if (G.stats) G.stats.riftsCleared = (G.stats.riftsCleared || 0) + 1;
         floats.push({ x: cr.x, y: cr.y - 0.6, vy: 1.0, life: 1.4, max: 1.4, text: "+" + cr.riftReward + " " + CURRENCIES[cr.riftCurrency].icon, color: CURRENCIES[cr.riftCurrency].color });
         toast("🌀 Rift cleared! +" + cr.riftReward + " " + CURRENCIES[cr.riftCurrency].name, CURRENCIES[cr.riftCurrency].color);
+        // first clear of a new tier: a one-time bonus of every shard, and the next tier opens
+        if ((cr.riftTier || 1) > (G.riftBest || 0)) {
+          G.riftBest = cr.riftTier || 1;
+          const bonus = 3 * G.riftBest;
+          for (const c of ["ember", "arcane", "verdant"]) earn(c, bonus);
+          if (G.riftTier === G.riftBest && G.riftTier < RIFT_TIER_MAX) G.riftTier++;
+          showBanner(G.riftBest === OBLIVION_UNLOCK_TIER
+            ? "☠️ Rift Tier " + G.riftBest + " cleared: the Oblivion can now be summoned!"
+            : "🌀 Rift Tier " + G.riftBest + " cleared for the first time! +" + bonus + " of every shard", "#a371f7", 3000);
+        }
       }
+      if (cr.capstone) onOblivionDefeated();
       // plague spreads to nearby creeps when a plagued creep dies
       const pl = cr.dots && cr.dots.find((d) => d.kind === "plague");
       if (pl) for (const o of creeps) {
@@ -3134,6 +3263,7 @@ function tickBody(dt) {
 
   // rift cooldown
   if (G.riftCd > 0) G.riftCd = Math.max(0, G.riftCd - dt);
+  if (G.riftPushCd > 0) G.riftPushCd = Math.max(0, G.riftPushCd - dt);
 
   // wave progression
   G.waveTimer += dt;
@@ -3156,6 +3286,15 @@ function tickBody(dt) {
 const INTEREST_RATE = 0.02; // gold interest paid on your held balance each wave
 // bump to the next wave (used by the timer and the manual Skip button)
 function advanceWave() {
+  // perfect-wave streak (v7.6): a wave that ran at least half its time with no leak extends it
+  // (the half-time rule stops Skip spam from farming it)
+  // (or the pack was fully cleared, so Auto-Skip / skipping the lull still counts)
+  const cleared = creeps.length === 0 && G.spawnQueue.length === 0 && G.waveTimer > 0.5;
+  if (!G.waveLeaked && (cleared || G.waveTimer >= waveInterval() * 0.5)) {
+    G.streak = (G.streak || 0) + 1;
+    if (G.streak % 25 === 0) toast("🔥 " + G.streak + "-wave perfect streak! +" + Math.round((streakMult() - 1) * 100) + "% gold", "#ffcf4a");
+  }
+  G.waveLeaked = false;
   G.waveTimer = 0;
   // pay interest on banked gold (rewards saving vs. spending)
   const interest = Math.floor(G.gold * INTEREST_RATE);
@@ -3614,7 +3753,8 @@ function tryClickCreep(tx, ty) {
   }
   if (!best) return false;
   const s = heroStats();
-  dealHeroHit(best.cr, s, s.dmg * 2);
+  // scales with game speed (v7.6): towers hit speed× as often per real second, so a tap does too
+  dealHeroHit(best.cr, s, s.dmg * 2 * Math.max(1, gameSpeed));
   return true;
 }
 function upgradeHero() {
@@ -3944,19 +4084,26 @@ function draw() {
   // creeps
   for (const cr of creeps) {
     const x = gx(cr.x), y = gy(cr.y) + Math.sin(cr.wobble) * 2;
-    const rad = CELL * (cr.rift ? 0.44 : cr.boss ? 0.34 : Math.min(0.3, 0.2 + (cr.size ? (cr.size - 1) * 0.02 : 0)));
+    const rad = CELL * (cr.capstone ? 0.5 : cr.rift ? 0.44 : cr.boss ? 0.34 : Math.min(0.3, 0.2 + (cr.size ? (cr.size - 1) * 0.02 : 0)));
     // body: real monster art when it's loaded, falling back to the plain colored circle
     // otherwise — same defensive gate as the hero token sprite in draw() below
-    const monsterKey = cr.rift ? cr.rift : cr.wboss ? cr.wboss : cr.sent ? cr.sentType : "creep";
+    const monsterKey = cr.capstone ? "oblivion" : cr.rift ? cr.rift : cr.wboss ? cr.wboss : cr.sent ? cr.sentType : "creep";
     const monsterSprite = MONSTER_IMAGES[monsterKey];
     const hasMonsterSprite = monsterSprite && monsterSprite.complete && monsterSprite.naturalWidth > 0;
     if (hasMonsterSprite) {
       const size = rad * 2.4; // art benefits from more room than the old flat circle, same reasoning as the hero token
       ctx.drawImage(monsterSprite, x - size / 2, y - size / 2, size, size);
     } else {
-      ctx.fillStyle = cr.rift ? cr.color : cr.wboss ? WAVE_BOSSES[cr.wboss].color : cr.boss ? "#f85149" : cr.color ? cr.color : cr.sent ? "#f0883e" : "#7ee787";
+      ctx.fillStyle = (cr.rift || cr.capstone) ? cr.color : cr.wboss ? WAVE_BOSSES[cr.wboss].color : cr.boss ? "#f85149" : cr.color ? cr.color : cr.sent ? "#f0883e" : "#7ee787";
       ctx.beginPath(); ctx.arc(x, y, rad, 0, 6.283); ctx.fill();
       ctx.strokeStyle = "#0b0f16"; ctx.stroke();
+    }
+    if (cr.capstone) {
+      const pulse = 5 + 3 * Math.sin(now() / 180);
+      ctx.strokeStyle = cr.phase === 1 ? "#8b98a9" : cr.phase === 2 ? "#79c0ff" : "#f85149"; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(x, y, rad + pulse, 0, 6.283); ctx.stroke(); ctx.lineWidth = 1;
+      ctx.font = Math.floor(rad * 1.2) + "px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("☠️", x, y);
     }
     if (cr.rift) {
       ctx.strokeStyle = cr.color; ctx.lineWidth = 3;
@@ -4118,8 +4265,27 @@ function draw() {
   }
 
   // themed-wave banner (v7.5): real-time fade so it stays readable at any game speed
+  // boss HP bar (v7.6): wave bosses, rift bosses and the Oblivion read as an event at any speed
+  const bossCr = creeps.find((c) => c.hp > 0 && (c.capstone || c.rift || c.wboss));
+  if (bossCr) {
+    const name = bossCr.capstone ? "☠️ The Oblivion · phase " + bossCr.phase + (bossCr.affix === "armored" ? " · resists Physical" : bossCr.affix === "runed" ? " · resists Magic" : "")
+      : bossCr.rift ? RIFT_BOSSES[bossCr.rift].icon + " " + RIFT_BOSSES[bossCr.rift].name + " · Rift Tier " + (bossCr.riftTier || 1)
+      : WAVE_BOSSES[bossCr.wboss].icon + " " + WAVE_BOSSES[bossCr.wboss].name;
+    const col = bossCr.capstone ? "#a371f7" : bossCr.rift ? bossCr.color : WAVE_BOSSES[bossCr.wboss].color;
+    const bw = COLS * CELL * 0.6, bx = OX + (COLS * CELL - bw) / 2, by = OY + ROWS * CELL - CELL * 0.62, bh = Math.max(8, CELL * 0.2);
+    const frac = clamp(bossCr.hp / bossCr.maxHp, 0, 1);
+    ctx.save();
+    ctx.fillStyle = "#0b0f16d0"; ctx.fillRect(bx - 4, by - huiPx(16), bw + 8, bh + huiPx(20));
+    ctx.fillStyle = "#30363d"; ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = col; ctx.fillRect(bx, by, bw * frac, bh);
+    ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(bx, by, bw, bh);
+    ctx.font = "bold " + huiPx(12) + "px system-ui"; ctx.textAlign = "left"; ctx.textBaseline = "bottom"; ctx.fillStyle = "#fff";
+    ctx.fillText(name, bx, by - 2);
+    ctx.textAlign = "right"; ctx.fillText(Math.ceil(frac * 100) + "%", bx + bw, by - 2);
+    ctx.restore();
+  }
   if (waveBanner && now() < waveBanner.until) {
-    const left = waveBanner.until - now(), a = Math.min(1, left / 400, (2200 - left) / 200);
+    const dur = waveBanner.dur || 2200, left = waveBanner.until - now(), a = Math.min(1, left / 400, (dur - left) / 200);
     ctx.save(); ctx.globalAlpha = Math.max(0, a);
     ctx.font = "bold " + huiPx(15) + "px system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
     const bx = OX + (COLS * CELL) / 2, by = OY + CELL * 0.55, tw = ctx.measureText(waveBanner.text).width;
@@ -4389,7 +4555,7 @@ function openOptions(accountOnly) {
       const order = ["easy", "normal", "hard"];
       const renderDiff = () => {
         const d = diff();
-        db.innerHTML = `Difficulty: <b style="color:var(--blue)">${d.name}</b><span class="sub">Creep HP ×${d.hp} · bounty ×${d.bounty} · tap to change</span>`;
+        db.innerHTML = `Difficulty: <b style="color:var(--blue)">${d.name}</b><span class="sub">Creep HP ×${d.hp} · bounty ×${d.bounty}${d.speed ? " · speed ×" + d.speed : ""}${d.leak ? " · leaks ×" + d.leak : ""}${G.difficulty === "hard" ? " · beating the Oblivion here earns ★★" : ""} · tap to change</span>`;
       };
       db.onclick = () => { const i = order.indexOf(G.difficulty); G.difficulty = order[(i + 1) % order.length]; renderDiff(); };
       renderDiff(); body.appendChild(db);
@@ -4557,10 +4723,12 @@ const TUTORIAL_STEPS = [
   { icon: "🏗️", title: "Build", text: "Pick a tower, then click an open (non-path) tile. Click a built tower to upgrade it, change its target priority, move it, or sell it. Your board holds a limited number of towers — 16 to start, +2 for each hero tier and each level of the Expanded Grounds upgrade — so choose what goes where." },
   { icon: "🎲", title: "Mix your towers", text: "A spread of tower types (fast single-target, splash, slow) goes much further than stacking one kind — each type's upgrades get expensive fast, so more types beats more copies." },
   { icon: "🛡️", title: "Physical & Magic", text: "Every tower deals Physical or Magic damage (shown in its tooltip). From wave 12, some creeps are Armored (resist Physical) or Runed (resist Magic) — they take far less from the matching type, so a board with both types handles them best. Some waves are themed — Swarm, Elite Pack, Armored Host, Runed Host, Runners — and a banner tells you which is coming." },
-  { icon: "👊", title: "Hero", text: "Tap a creep for a bonus strike. Upgrade your hero with Gold, then ascend into a class (Warrior/Mage/Archer and beyond) to unlock its unique tower and traits." },
+  { icon: "🔥", title: "Perfect streak", text: "Every wave you clear without a leak adds +1% gold from kills, up to +25% at a 25-wave streak (shown next to the wave number). Any leak resets it." },
+  { icon: "👊", title: "Hero", text: "Tap a creep for a bonus strike (2× a hero hit, multiplied by your game speed, so tapping still matters at 20×). Upgrade your hero with Gold, then ascend into a class (Warrior/Mage/Archer and beyond) to unlock its unique tower and traits." },
   { icon: "⚔️", title: "Send units", text: "Spend gold in the Economy panel to permanently raise your passive income — it doesn't pay out directly, but it compounds the longer you play." },
   { icon: "💰", title: "Currency chain", text: "Gold funds everything early. Rebuild → Essence, Transcend → Aether, Ascend Beyond → Astral — each wipes your current run but banks a permanent bonus that makes the next one stronger." },
-  { icon: "🗺️", title: "Maps", text: "Straight, Loop, and Winding are fully separate saves — different layout, difficulty, and best-wave record each. Pick one from this screen anytime." },
+  { icon: "🗺️", title: "Maps", text: "Straight, Loop, and Winding are fully separate saves — different layout, difficulty, and best-wave record each. Pick one from this screen anytime. Hard means double creep HP, faster creeps, double leak damage and less gold." },
+  { icon: "☠️", title: "After Tier 5", text: "Reaching a Tier-5 hero opens Astral Rifts. Each rift tier is a fixed, tougher target with a first-clear bonus. Clear Rift Tier 5 to summon the Oblivion, a three-phase capstone boss. Beating it masters that map (★, or ★★ on Hard), and every star gives +10% damage and gold on ALL maps. Master all three on Hard to finish the game." },
   { icon: "🤖", title: "Automation", text: "Once you reach Aether, unlock automations (Auto-Send, Auto-Upgrade, Auto-Rebuild, and more) so the game can run itself between check-ins." },
 ];
 function openTutorial() {
@@ -4681,7 +4849,7 @@ function openHelp() {
       ["M", "Music on / off"],
       ["Click tile", "Build / select tower"],
       ["Click tower", "Upgrade · targeting · sell · move"],
-      ["Click creep", "Hero strike (2× damage)"],
+      ["Click creep", "Hero strike (2× damage, × game speed)"],
       ["Right-click tower", "Quick sell"],
       ["?", "This help"],
     ];
@@ -4736,6 +4904,9 @@ const MILESTONES = [
   { id: "tier5", name: "Hero reaches Tier 5", check: () => heroTierNow() >= 5 },
   { id: "ascendBeyond", name: "First Ascend Beyond", check: () => (G.stats.ascendsBeyond || 0) >= 1 },
   { id: "wave250", name: "Wave 250", check: () => G.stats.bestWave >= 250 },
+  { id: "rift1", name: "First rift cleared", check: () => (G.riftBest || 0) >= 1 },
+  { id: "rift5", name: "Rift Tier 5 cleared (Oblivion unlocked)", check: () => (G.riftBest || 0) >= 5 },
+  { id: "oblivion", name: "The Oblivion defeated (map mastered)", check: () => (G.capstoneWins || 0) >= 1 },
   { id: "baseFall", name: "Base falls for the first time", check: () => (G.stats.baseFalls || 0) >= 1 },
 ];
 // minutes:seconds under an hour (early milestones land minutes apart), hours:minutes beyond
@@ -4857,7 +5028,7 @@ function buildTitleScreen() {
     row.className = "title-map-card";
     row.innerHTML = mapSketchSvg(map, 96, 54)
       + `<span style="flex:1;"><b style="font-size:14px;">${map.name}</b>
-          <span style="display:block;font-size:12px;color:var(--dim);">${peek ? "Best wave: " + fmt(peek.bestWave) : "New"}</span>
+          <span style="display:block;font-size:12px;color:var(--dim);">${peek ? "Best wave: " + fmt(peek.bestWave) : "New"}${((G.mastery || {})[id] || 0) ? ` · <span style="color:var(--gold)" title="Map mastered${G.mastery[id] >= 2 ? " on Hard" : ""}: +10% damage and gold on every map per star">${G.mastery[id] >= 2 ? "★★" : "★"} Mastered</span>` : ""}</span>
           ${badges}</span>`;
     const btn = document.createElement("button");
     btn.textContent = peek ? "Continue" : "Play";
@@ -5113,8 +5284,8 @@ function updateRiftButton(btn, label) {
   if (!G.reachedT5) {
     btn.innerHTML = `🔒 ${label} <span class="sub">Reach a tier-5 (Astral) class to unlock</span>`;
     btn.disabled = true;
-  } else if (creeps.some((c) => c.rift)) {
-    btn.innerHTML = `🌀 Rift in progress — defeat it! <span class="sub">Leaking it costs 5 lives and no reward</span>`;
+  } else if (bossAlive()) {
+    btn.innerHTML = `🌀 Rift in progress — defeat it! <span class="sub">Leaking it costs lives and gives no reward</span>`;
     btn.disabled = true;
   } else if ((G.riftCd || 0) > 0) {
     btn.innerHTML = `🌀 Recharging — ${Math.ceil(G.riftCd)}s <span class="sub">One of 3 random bosses drops its archetype's shard</span>`;
@@ -5131,10 +5302,42 @@ let riftModalRefs = null;
 function updateRiftModalLive() {
   if (!riftModalRefs || !riftModalRefs.riftBtn.isConnected) { riftModalRefs = null; return; }
   updateRiftButton(riftModalRefs.riftBtn);
+  if (riftModalRefs.ladder) riftModalRefs.ladder.redrawIfChanged();
   riftModalRefs.headEmber.innerHTML = constellationHeadText("ember", "Warrior Constellation");
   riftModalRefs.headArcane.innerHTML = constellationHeadText("arcane", "Mage Constellation");
   riftModalRefs.headVerdant.innerHTML = constellationHeadText("verdant", "Archer Constellation");
-  if (riftModalRefs.toughnessEl) riftModalRefs.toughnessEl.textContent = (16 + totalConstellationLevels() * 0.45).toFixed(1) + "×";
+
+}
+// the post-Tier-5 ladder inside the Rifts modal: tier picker, the Oblivion, map mastery (v7.6)
+function renderRiftLadder(riftBtn) {
+  const box = document.createElement("div");
+  box.style.cssText = "margin:8px 0 10px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;font-size:12px;display:flex;flex-direction:column;gap:6px;";
+  const draw = () => {
+    const best = G.riftBest || 0, maxSel = Math.min(RIFT_TIER_MAX, best + 1);
+    G.riftTier = clamp(G.riftTier || 1, 1, maxSel);
+    const t = G.riftTier;
+    box.innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;">
+        <b>Rift Tier</b>
+        <button class="rt-dn" ${t <= 1 ? "disabled" : ""} style="width:28px;">◀</button>
+        <b style="min-width:22px;text-align:center;font-size:14px;">${t}</b>
+        <button class="rt-up" ${t >= maxSel ? "disabled" : ""} style="width:28px;">▶</button>
+        <span style="color:var(--dim);">best cleared: ${best} · boss HP <b style="color:var(--text)">${fmt(riftTierHp(t))}</b> (a wave-${riftTierWave(t)} creep ×${RIFT_HP_MULT}) · +${50 * (t - 1)}% shards${t > best ? " · <b style='color:var(--gold)'>first clear: +" + 3 * t + " of every shard</b>" : ""}</span>
+      </div>
+      <button class="action prestige ob-btn" ${oblivionUnlocked() && G.reachedT5 && !bossAlive() && (G.riftCd || 0) <= 0 ? "" : "disabled"}>${oblivionUnlocked()
+        ? `☠️ Summon the Oblivion <span class="sub">Three phases: resists Physical, then Magic, then speeds up. Beat it to master this map${(G.capstoneWins || 0) ? " (beaten " + G.capstoneWins + "×)" : ""}</span>`
+        : `🔒 The Oblivion <span class="sub">Clear Rift Tier ${OBLIVION_UNLOCK_TIER} on this map to summon the capstone boss</span>`}</button>
+      <div><b>Map mastery</b> (each star: +10% damage and gold on every map): ${masteryLine()}</div>`;
+    box.querySelector(".rt-dn").onclick = () => { G.riftTier--; box.redrawIfChanged(); };
+    box.querySelector(".rt-up").onclick = () => { G.riftTier++; box.redrawIfChanged(); };
+    box.querySelector(".ob-btn").onclick = () => { summonOblivion(); box.redrawIfChanged(); updateRiftButton(riftBtn); };
+  };
+  // the modal refreshes often; only rebuild when something the ladder shows actually changed
+  const stateKey = () => [G.riftTier, G.riftBest, G.capstoneWins, bossAlive(), (G.riftCd || 0) > 0, G.reachedT5, masteryStars()].join();
+  let lastKey = "";
+  box.redrawIfChanged = () => { const k = stateKey(); if (k !== lastKey) { lastKey = k; draw(); } };
+  box.redrawIfChanged();
+  return box;
 }
 function openRifts() {
   openMenuModal("🌀 Astral Rifts", (body) => {
@@ -5144,7 +5347,8 @@ function openRifts() {
       defeat it for a guaranteed shard drop. Boss odds start even, but each archetype's Beacon
       upgrade below shifts future rifts toward it. Spend shards on the Constellation Board:
       permanent hero-stat upgrades aligned with each archetype's own mechanics.<br/>
-      Current rift toughness: <b id="rift-toughness-val" style="color:var(--gold)">${(16 + totalConstellationLevels() * 0.45).toFixed(1)}×</b> creep HP — rises as you invest more in the board below.`;
+      Each rift tier is a fixed target: open rifts when your board is at its strongest in a run.
+      Clear Tier ${OBLIVION_UNLOCK_TIER} to face the Oblivion.`;
     body.appendChild(intro);
     const toughnessEl = intro.querySelector("#rift-toughness-val");
     const rb = document.createElement("button");
@@ -5152,10 +5356,11 @@ function openRifts() {
     updateRiftButton(rb);
     rb.onclick = () => { triggerRift(); updateRiftButton(rb); };
     body.appendChild(rb);
+    const ladder = renderRiftLadder(rb); body.appendChild(ladder);
     const headEmber = renderConstellationSection(body, ["emberCleave", "emberBossbonus", "emberBleed", "emberHeal", "emberShieldRegen", "emberAttunement"], "ember", "Warrior Constellation");
     const headArcane = renderConstellationSection(body, ["arcaneSplash", "arcaneBurn", "arcaneChainDmg", "arcaneChainJumps", "arcaneSpellward", "arcaneAttunement"], "arcane", "Mage Constellation");
     const headVerdant = renderConstellationSection(body, ["verdantCrit", "verdantCritDmg", "verdantPierce", "verdantSpeed", "verdantFailsafe", "verdantAttunement"], "verdant", "Archer Constellation");
-    riftModalRefs = { riftBtn: rb, headEmber, headArcane, headVerdant, toughnessEl };
+    riftModalRefs = { riftBtn: rb, headEmber, headArcane, headVerdant, toughnessEl, ladder };
     const respecBtn = document.createElement("button");
     respecBtn.className = "action danger";
     respecBtn.style.marginTop = "10px";
@@ -5420,7 +5625,7 @@ function refreshHero() {
     + `<br/><span style="color:${s.color}">${heroDef().blurb}</span>`
     + (off
         ? `<br/><span style="color:var(--dim)">Combat is off (turrets-only). Ascend to unlock class towers; re-enable in ⚙️ Options.</span>`
-        : `<br/>Tap a creep to strike for <b style="color:var(--text)">2×</b>.`)
+        : `<br/>Tap a creep to strike for <b style="color:var(--text)">${2 * Math.max(1, gameSpeed)}×</b>.`)
     + `</div></div>`;
 
   const uc = heroUpgradeCost(), ucur = heroUpgradeCurrency();
@@ -5525,7 +5730,8 @@ function updateTop() {
   lastIncomeShown = incomeVal;
   $("s-lives").textContent = G.lives + "/" + effectiveMaxLives();
   $("s-shield").textContent = Math.floor(G.shield || 0) + "/" + effectiveMaxShield();
-  $("s-wave").textContent = G.wave;
+  $("s-wave").textContent = G.wave + ((G.streak || 0) >= 5 ? " 🔥" + G.streak : "");
+  $("s-wave").title = (G.streak || 0) > 0 ? `Perfect streak: ${G.streak} waves without a leak → +${Math.round((streakMult() - 1) * 100)}% kill gold (max +${STREAK_CAP * 100}%). A leak resets it.` : "No-leak waves build a perfect streak for bonus gold.";
   const rem = Math.max(0, waveInterval() - G.waveTimer);
   $("s-next").textContent = G.paused ? "paused" : Math.ceil(rem) + "s";
   $("s-essence").textContent = fmt(G.essence);

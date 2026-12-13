@@ -5,6 +5,29 @@ preserved below exactly as it was written in ROADMAP.md (running notes, newest a
 
 <!-- NEW-ENTRIES -->
 
+## v7.6 — 2026-12-13
+
+From the enjoyment review: a destination after Tier 5, plus four polish items.
+
+**The post-Tier-5 ladder: rift tiers → the Oblivion → map mastery.**
+- **Rift tiers.** Rifts now have numbered tiers (pick one with ◀ ▶ in the Rifts window). Each tier is a *fixed* target: a wave-(260 + 40×tier) creep ×20 (scaled by difficulty). Before, rift HP followed your current wave, so a rift opened right after a reset was trivial and one opened at your wall was hopeless. Higher tiers give +50% shards per tier, and each tier's first clear gives a one-time bonus of every shard (3 × tier). Auto-Rift pushes the next tier, and after a failed push it farms your best tier for 10 minutes.
+- **The Oblivion.** Clearing Rift Tier 5 unlocks a three-phase capstone boss. Phase 1 resists Physical, phase 2 resists Magic, and the final phase has no resistances but moves faster; each phase change calls an escort pack. Beating it opens a Victory screen with your run's stats.
+- **Map mastery.** Beating the Oblivion masters that map: ★, or ★★ on Hard. Stars are account-wide: each one is **+10% damage and gold on every map** (up to +60%), shown on the title screen. Master all three maps on Hard to finish the game. Stars don't apply in the Daily Challenge.
+- Rift progress, Oblivion wins and mastery now survive Rebuild, Transcend and Ascend Beyond.
+- Three new milestones: first rift, Rift Tier 5, the Oblivion.
+
+**Simulated pacing** (minutes; Tier 5 / Rift Tier 5 / Oblivion): Straight Warrior 41/79/136, Straight Mage 41/77/122, Hard 45/73/121. **Known issue:** Loop, Winding and Straight Archer boards *run away* after Tier 5 (waves climb into the thousands), so there the whole ladder falls within ~10 minutes of Tier 5. That's a pre-existing balance problem in post-Tier-5 power growth; see ROADMAP.
+
+**Polish:**
+- **Hard means something.** Hard now has ×2 creep HP, ×1.15 creep speed, ×2 leak damage and ×0.9 gold (was ×1.6 HP and ×1.3 gold). Its reward is the second mastery star and a tougher Oblivion. A +25% prestige-gain bonus was tested and made Hard *faster* than Normal, so it was dropped. The prestige economy absorbs most of the difficulty: Hard is ~10% slower to Tier 5 in the simulator.
+- **Perfect-wave streak.** Each wave cleared with no leak adds +1% kill gold, up to +25%. Any leak resets it. It's shown as 🔥N next to the wave number, and skipping a wave that isn't cleared doesn't count.
+- **Bigger boss moments.** Wave bosses, rift bosses and the Oblivion get an announcement banner and a boss HP bar along the bottom of the board, readable at any speed.
+- **Tap-to-strike scales with game speed.** A tap now deals 2× a hero hit *times your game speed*, since towers hit that many times more often per real second.
+
+**Tooling:** the pacing simulator gained `endgame` (run until the Oblivion falls) and `untilMax` modes, and the bot climbs the rift ladder. Hosting prep for GitHub Pages: `index.html` forwards to the game and `.nojekyll` is added.
+
+Full 11-bot regression: 0 findings.
+
 ## v7.5 — 2026-12-13
 
 From the enjoyment review: waves as real events, and board decisions that matter.

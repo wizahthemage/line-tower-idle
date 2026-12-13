@@ -525,7 +525,12 @@
       trySpendShop(AETHER_SHOP, "aether");
       trySpendConstellation(CONST_IDS[arch]);
     }
-    if (typeof riftReady === "function" && riftReady()) triggerRift();
+    // the post-Tier-5 ladder: summon the Oblivion as soon as it unlocks, otherwise climb rift tiers
+    // Auto-Rift would take every cooldown, so it is paused while the Oblivion is unlocked but unbeaten
+    const wantOblivion = !cfg.untilMax && typeof oblivionUnlocked === "function" && oblivionUnlocked() && !G.capstoneWins;
+    if (G.automationsOn && G.automationsUnlocked && G.automationsUnlocked.autoRift) G.automationsOn.autoRift = !wantOblivion;
+    if (wantOblivion && riftReady()) summonOblivion();
+    else if (typeof riftReady === "function" && riftReady()) triggerRift();
     // prestige is NOT gated on saving: a T3+ ascend costs essence/aether/astral, which only
     // prestige produces — gating it deadlocked the first version of this bot
     pacerPrestige(cfg.prestige, st, real);
@@ -567,7 +572,8 @@
     if (job.done) return true;
     const t0 = performance.now(), cfg = job.cfg;
     withSim(job, () => {
-      const finished = () => G.stats.milestones.ascendBeyond && G.stats.milestones.tier5;
+      // cfg.endgame: keep going past Tier 5 until the Oblivion falls (rift ladder pacing, v7.6)
+      const finished = () => cfg.untilMax ? false : cfg.endgame ? G.stats.milestones.oblivion : G.stats.milestones.ascendBeyond && G.stats.milestones.tier5;
       while (performance.now() - t0 < budgetMs) {
         if (job.real >= cfg.maxRealSec || finished()) { job.done = true; break; }
         const speed = cfg.speed === "max" ? maxSpeed() : cfg.speed;
