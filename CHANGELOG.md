@@ -5,6 +5,32 @@ preserved below exactly as it was written in ROADMAP.md (running notes, newest a
 
 <!-- NEW-ENTRIES -->
 
+## v7.3 — 2026-12-13
+
+**Pacing simulator.** New in `bots.js`: `LTI_BOTS.runPacing(cfg)` / `runPacingQueue(cfgs)` play whole runs roughly the way a person would. The bot checks in on a cadence, follows one class path, builds and upgrades towers, buys shop and Constellation upgrades, and prestiges by a chosen style. Each run records the real milestone log, with "active" time meaning simulated real time (game time ÷ the speed the player runs at). Runs advance in background slices and never touch real saves. Bots act instantly with perfect information, so the times are a lower bound for a human.
+
+**What it found, and the fixes (user-approved):**
+- **Losing pushed you forward.** Waves arrive every ~6 s past wave 50 whether you hold or not, and a base fall cost only 3 waves plus a free life refill. A board that was falling over and over still climbed, reaching wave 100,000+ in ~90 simulated minutes and flooding prestige currency (this is how a playtester reached wave 45,000 at 500×). **A fall now drops you to 80% of the current wave.**
+- **Max speed is capped at 20×.** It used to grow +1× per 100 peak waves without limit, which fed that runaway.
+- **Offline progress** can no longer carry you past the wave where your base last fell this run. It advances waves without simulating combat.
+- **The base could become immortal.** Creeps spawn one per 0.55 s and each wave replaces the unspawned queue, so past wave ~15 only ~11 creeps per wave reach the base (about 1.8/s). With leaks costing a flat 1 life, any shield or life regen above that rate made the base unloseable; a 15-point shield plus Aegis Ward bursts was enough. The wave counter then became a clock. **A leaked creep now costs 1 life + 1 per 25 waves** (bosses ×5); nothing changes before wave 25. How to Play is updated.
+- **Performance:** `towerStats()` rescanned the whole board for set bonuses and auras for every tower on every shot. That was O(towers²) per tick, and with Auto-Fill's 128 towers high speeds silently ran slower than shown. These inputs are now computed once per tick: identical stats, ~7.5× faster on a full board.
+
+**Pacing results after the fixes** (minutes of simulated real time until the hero reaches Tier 5):
+
+| Player | Tier 5 |
+|---|---|
+| Goal-directed, max speed, checks every 5 s, Straight (Warrior / Mage / Archer) | 47 / 45 / 45 |
+| Same on Winding | 38 / 36 / 37 |
+| Same on Loop | 67 / 73 / 37 |
+| Hard difficulty (Straight) | 48 |
+| Checks in every 1 min / every 5 min | 56 / 95 |
+| Never touches the speed button (1×) | 249 |
+| "Reset whenever stuck, into any layer" | 323 |
+| Resets the moment any gain is available | never leaves Novice in 6 h |
+
+Takeaways: an engaged player who knows what they're doing hits Tier 5 well inside the 2–3 hour target; relaxed or 1× play lands at 1.5–4 hours. Hard difficulty barely slows progression (48 vs 47 min). Loop is notably slower for Warrior and Mage between Tier 4 and Ascend Beyond. Instant resetting is now fully punished. Different seeds gave identical results, so these are stable numbers, not noise.
+
 ## v7.2 — 2026-12-13
 
 **Every artifact now has its own always-on effect.** Before this, each artifact's bonus roll only boosted the hero's own attack for that one class's trait, so at most one artifact's bonus was ever doing anything. Now every artifact you've found works whatever class you're playing, and its strength scales with the same bonus roll and level as before. The +damage roll is unchanged.

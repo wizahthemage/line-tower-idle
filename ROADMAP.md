@@ -122,13 +122,14 @@ How the project itself is built and checked — not player-facing.
 | `?debug=path` overlay | ✅ v7.0 | Draws waypoint centerline, path-stroke edges, numbered waypoint coordinates, tile numbers, and the cursor position in waypoint units — for lining a map's waypoints up with its art in one pass |
 | Changelog split | ✅ v7.0 | Version history moved to `CHANGELOG.md`; this file is the forward-looking plan only |
 | Milestone log | ✅ v7.1 | Stats screen: active/wall-clock/game time to 14 first-time milestones per map, with a Copy button. Turns playtests into pacing data |
+| Pacing simulator | ✅ v7.3 | `LTI_BOTS.runPacing` / `runPacingQueue` in bots.js: simulated players (check-in cadence, class path, prestige style, speed, map, difficulty) produce milestone logs. First use found and fixed the lose-forward runaway, base immortality, uncapped speed and an O(towers²) hot path — see CHANGELOG v7.3 for the full results table |
 
 ---
 
 ## If picking up next
 Roughly cheapest-and-safest → biggest:
-1. **Playtest with the milestone log** — play normally, copy the log from Stats, and tune `GAIN_EXPONENT`/`MOMENTUM_CAP`/`MOMENTUM_HALFLIFE` against real numbers. The same sessions will show whether `RESIST_MULT` (damage types) and `ART_FX` (artifacts) feel right.
-2. **Host it** (e.g. GitHub Pages) so the PWA install and offline play reach players.
-3. **Real art for the Runed badge** (one DALL-E icon; embed with `tools/embed-art.ps1`).
-4. **Custom map mode** — the waypoint system plus `?debug=path` are the foundation.
-5. Anything needing a backend (cloud save, co-op, online leaderboards) — hold until there's a concrete reason.
+1. **Confirm the simulated pacing against a real session** — the v7.3 simulator says an engaged player hits Tier 5 in ~40–75 min, a relaxed one in ~1.5–4 h. A real milestone log (Stats → Copy) shows how far a human sits from the bot's lower bound.
+2. **Hard difficulty barely slows progression** (48 vs 47 min to Tier 5) — prestige economy outweighs the HP/bounty multipliers. Decide whether Hard should mean slower progression or just a harder board.
+3. **Loop is slower for Warrior/Mage** between Tier 4 and Ascend Beyond (67–73 vs ~37–47 min elsewhere) — worth a look at Loop's late-wave difficulty for those lines.
+4. **Host it** (e.g. GitHub Pages) so the PWA install and offline play reach players.
+5. **Real art for the Runed badge**; **custom map mode**; anything needing a backend — as before.
