@@ -436,7 +436,7 @@
 </div>
 
 <div id="topbar">
-  <div class="title">Line Tower Idle <small>v7.3</small></div>
+  <div class="title">Line Tower Idle <small>v7.4</small></div>
   <div class="topbar-controls">
     <button id="btn-skip">Skip ▸</button>
     <button id="btn-speed">1× Speed</button>
@@ -1695,6 +1695,7 @@ function freshState() {
     theme: "obsidian",   // one of THEME_PRESETS — recolors chrome (bg/panel/line/text) + the primary accent
     colorblindMode: false, // remaps red/green-reliant colors (HP bar, DoT rings, +/- text) to a blue/orange-safe palette
     heroGender: "male", // "male" | "female" — selects HERO_SPRITE_IMAGES vs HERO_SPRITE_IMAGES_FEMALE for the board hero token
+    heroPath: [],       // classes ascended through this climb, in order — the hero re-climbs it after resets (followHeroPath)
     uiScale: 1,          // 0.9–1.5 — panel/text zoom + canvas HUD font multiplier
     mapId: "straight",   // one of MAPS — which path layout is active; survives every reset tier
     difficulty: "normal", // easy / normal / hard — scales creep HP & bounty
@@ -2538,7 +2539,7 @@ function keepMeta() { return { essence: G.essence || 0, essenceEarned: G.essence
   // Rift shards & Constellation Board levels are also permanent, never wiped by any reset
   ember: G.ember || 0, arcane: G.arcane || 0, verdant: G.verdant || 0, constellation: G.constellation,
   // hero survives Rebuild/Restart (conservative persistence); Transcend & Ascend Beyond still reset it
-  heroClass: G.heroClass, heroLevel: G.heroLevel, heroTierStartLevel: G.heroTierStartLevel || 0, aetherSpentOnHero: G.aetherSpentOnHero || 0, astralSpentOnHero: G.astralSpentOnHero || 0 }; }
+  heroClass: G.heroClass, heroLevel: G.heroLevel, heroPath: G.heroPath, heroTierStartLevel: G.heroTierStartLevel || 0, aetherSpentOnHero: G.aetherSpentOnHero || 0, astralSpentOnHero: G.astralSpentOnHero || 0 }; }
 function restoreMeta(m) { G.essence = m.essence; G.essenceEarned = m.essenceEarned; G.aether = m.aether; G.aetherEarned = m.aetherEarned; G.astral = m.astral || 0; G.astralEarned = m.astralEarned || 0; if (m.stats) G.stats = m.stats; if (m.achieved) G.achieved = m.achieved; if (m.difficulty) G.difficulty = m.difficulty; G.hardcore = m.hardcore; if (m.towersUnlocked) G.towersUnlocked = m.towersUnlocked; G.reachedT4 = m.reachedT4; G.reachedT5 = m.reachedT5;
   G.autoPauseOnFail = m.autoPauseOnFail; G.showGoldPops = m.showGoldPops; G.heroEnabled = m.heroEnabled; G.soundEnabled = m.soundEnabled === undefined ? true : m.soundEnabled;
   G.theme = m.theme || "obsidian"; G.colorblindMode = !!m.colorblindMode; G.uiScale = m.uiScale || 1; G.mapId = m.mapId || "straight";
@@ -2553,7 +2554,7 @@ function restoreMeta(m) { G.essence = m.essence; G.essenceEarned = m.essenceEarn
   if (m.constellation) G.constellation = m.constellation;
   G.autoRebuildThreshold = m.autoRebuildThreshold || 0;
   G.astralSpentOnHero = m.astralSpentOnHero || 0;
-  if (m.heroClass) G.heroClass = m.heroClass; G.heroLevel = m.heroLevel || 0; G.heroTierStartLevel = m.heroTierStartLevel || 0; G.aetherSpentOnHero = m.aetherSpentOnHero || 0; }
+  if (m.heroClass) G.heroClass = m.heroClass; if (m.heroPath) G.heroPath = m.heroPath; G.heroLevel = m.heroLevel || 0; G.heroTierStartLevel = m.heroTierStartLevel || 0; G.aetherSpentOnHero = m.aetherSpentOnHero || 0; }
 
 function doPrestige() {
   const gain = pendingEssence();
@@ -2580,7 +2581,7 @@ function doTranscend() {
   const astralRefund = G.astralSpentOnHero || 0; // astral also survives Transcend — refund that too
   const keepAe = (G.aether || 0) + gain + refund, keepAeE = (G.aetherEarned || 0) + gain;
   const keepAs = G.astral || 0, keepAsE = G.astralEarned || 0; // astral is a tier above — untouched by Transcend
-  const stats = G.stats, achieved = G.achieved, unlocked = G.towersUnlocked, t4 = G.reachedT4, t5 = G.reachedT5, arts = G.artifacts, artLvls = G.artifactLevels; // survive transcend
+  const stats = G.stats, achieved = G.achieved, unlocked = G.towersUnlocked, t4 = G.reachedT4, t5 = G.reachedT5, arts = G.artifacts, artLvls = G.artifactLevels, heroPath = G.heroPath; // survive transcend
   const shopLv2 = G.shopLevels, autoUn = G.automationsUnlocked, autoOn2 = G.automationsOn, autoThresh = G.autoRebuildThreshold; // shop/automation survive transcend too
   const emberK = G.ember || 0, arcaneK = G.arcane || 0, verdantK = G.verdant || 0, constK = G.constellation; // rift shards & constellation survive too
   const soundOn = G.soundEnabled, themePrefs = { theme: G.theme, colorblindMode: G.colorblindMode, uiScale: G.uiScale, mapId: G.mapId, difficulty: G.difficulty, hardcore: G.hardcore, showGrid: G.showGrid, autoPauseOnFail: G.autoPauseOnFail, showGoldPops: G.showGoldPops, heroEnabled: G.heroEnabled, hideAttackEffects: G.hideAttackEffects, heroGender: G.heroGender, musicLevel: G.musicLevel };
@@ -2601,6 +2602,7 @@ function doTranscend() {
   G.ember = emberK; G.arcane = arcaneK; G.verdant = verdantK;
   if (constK) G.constellation = constK;
   G.reachedT4 = t4; G.reachedT5 = t5;
+  G.heroPath = heroPath || []; // the hero restarts as Novice and re-climbs this path on its own (followHeroPath)
   applyShopStartBonuses();
   creeps = []; shots = []; floats = []; bags = []; entities = []; selectedCell = null; selectedTower = null; movingKey = null;
   startWave();
@@ -2620,7 +2622,7 @@ function doAscendBeyond() {
   if (gain < 1) return;
   const refund = G.astralSpentOnHero || 0; // hero resets to novice, so give its astral back
   const keepAs = (G.astral || 0) + gain + refund, keepAsE = (G.astralEarned || 0) + gain;
-  const stats = G.stats, achieved = G.achieved, unlocked = G.towersUnlocked, t4 = G.reachedT4, t5 = G.reachedT5, arts = G.artifacts, artLvls = G.artifactLevels; // survive
+  const stats = G.stats, achieved = G.achieved, unlocked = G.towersUnlocked, t4 = G.reachedT4, t5 = G.reachedT5, arts = G.artifacts, artLvls = G.artifactLevels, heroPath = G.heroPath; // survive
   const shopLv2 = G.shopLevels, autoUn = G.automationsUnlocked, autoOn2 = G.automationsOn, autoThresh = G.autoRebuildThreshold; // shop/automation survive too
   const emberK = G.ember || 0, arcaneK = G.arcane || 0, verdantK = G.verdant || 0, constK = G.constellation; // rift shards & constellation survive too
   const soundOn = G.soundEnabled, themePrefs = { theme: G.theme, colorblindMode: G.colorblindMode, uiScale: G.uiScale, mapId: G.mapId, difficulty: G.difficulty, hardcore: G.hardcore, showGrid: G.showGrid, autoPauseOnFail: G.autoPauseOnFail, showGoldPops: G.showGoldPops, heroEnabled: G.heroEnabled, hideAttackEffects: G.hideAttackEffects, heroGender: G.heroGender, musicLevel: G.musicLevel };
@@ -2640,6 +2642,7 @@ function doAscendBeyond() {
   G.ember = emberK; G.arcane = arcaneK; G.verdant = verdantK;
   if (constK) G.constellation = constK;
   G.reachedT4 = t4; G.reachedT5 = t5;
+  G.heroPath = heroPath || []; // the hero restarts as Novice and re-climbs this path on its own (followHeroPath)
   applyShopStartBonuses();
   creeps = []; shots = []; floats = []; bags = []; entities = []; selectedCell = null; selectedTower = null; movingKey = null;
   startWave();
@@ -3063,6 +3066,7 @@ function tick(dt) {
   try { tickBody(dt); } finally { tickTowerEnv = null; }
 }
 function tickBody(dt) {
+  followHeroPath();
   updateArtifacts(dt);
   G.runElapsed = (G.runElapsed || 0) + dt;
   if (G.stats) G.stats.gameSec = (G.stats.gameSec || 0) + dt; // lifetime simulated time (milestone log)
@@ -3280,6 +3284,17 @@ function nodeMatchesParent(node, cls) {
 function ascendOptions() {
   return (heroDef().next || []).map((id) => CLASS_TREE[id]).filter(Boolean);
 }
+// v7.4: Transcend and Ascend Beyond send the hero back to Novice. With the veteran discount the
+// re-climb is cheap and fast, so redoing it by hand every reset was pure busywork (three times in
+// a typical first hour). The hero now re-ascends along the remembered path by itself as each step
+// becomes affordable — same costs, no clicks. "Choose a new path" in the hero panel clears it.
+function followHeroPath() {
+  const path = G.heroPath;
+  if (!path || !path.length || G.daily) return;
+  const next = path[path.indexOf(G.heroClass) + 1]; // Novice isn't in the path: indexOf -1 → first step
+  if (next && canAscend(next)) ascend(next);
+}
+function heroPathText() { return (G.heroPath || []).map((id) => CLASS_TREE[id] ? CLASS_TREE[id].name : id).join(" → "); }
 function canAscend(toId) {
   const node = CLASS_TREE[toId];
   if (!node || !nodeMatchesParent(node, G.heroClass)) return false;
@@ -3302,6 +3317,11 @@ function ascend(toId) {
   if (node.ascend.currency === "astral") G.astralSpentOnHero = (G.astralSpentOnHero || 0) + cost;
   if (node.tier >= 4) G.reachedT4 = true; // unlocks rare aether bags
   if (node.tier >= 5) G.reachedT5 = true;
+  // remember the class path (e.g. warrior → knight → templar) so the hero can re-climb it on its
+  // own after a Transcend/Ascend Beyond (followHeroPath). Following the path keeps it; branching
+  // off it replaces everything after the current class.
+  const path = G.heroPath || [], at = path.indexOf(G.heroClass);
+  if (path[at + 1] !== toId) G.heroPath = path.slice(0, at + 1).concat(toId);
   G.heroClass = toId; // keep heroLevel — the new tier's higher base stats are the power spike
   G.heroTierStartLevel = G.heroLevel; // reset the cost-curve baseline to wherever you actually are
   tryRollArtifact(toId); // tier-4 classes roll/improve their permanent artifact
@@ -5118,8 +5138,8 @@ function confirmTranscend() {
   const refund = G.aetherSpentOnHero || 0;
   showModal("Transcend for Aether?",
     `You will gain <b class="v-frost" style="color:var(--frost)">+${fmt(g)} Aether</b>${refund > 0 ? ` (plus <b class="v-frost" style="color:var(--frost)">${fmt(refund)}</b> refunded from your hero)` : ""} → balance ${fmt((G.aether || 0) + g + refund)}.<br/><br/>
-     <b>Wipes:</b> the entire Essence layer — your gold run, <b>all Essence</b>, and your hero (back to Novice, so you can re-climb a different class & collect its tower).<br/>
-     <b>Keeps &amp; grows:</b> Aether. Each aether ever earned grants <b>+50% gold gained</b> forever (you'd be at <b>+${Math.round(((G.aetherEarned || 0) + g) * 50)}%</b> gold) and unlocks the <b>tier-4 classes</b>.`,
+     <b>Wipes:</b> the entire Essence layer — your gold run, <b>all Essence</b>, and your hero (back to Novice; it re-climbs ${G.heroPath && G.heroPath.length ? `<b>${heroPathText()}</b>` : "your path"} on its own as you earn the costs, or pick a new path to collect a different class's tower).<br/>
+     <b>Keeps &amp; grows:</b> Aether. Each aether ever earned grants <b>+50% gold gained</b> forever (you'd be at <b>+${Math.round(((G.aetherEarned || 0) + g) * 50)}%</b> gold) and unlocks the <b>tier-4 classes</b>.${prestigeWarning("transcend") ? `<br/><br/><b style="color:#f0883e">⚠️ ${prestigeWarning("transcend")}</b>` : ""}`,
     [{ label: "Not yet", fn: hideModal }, { label: "Transcend", primary: true, fn: doTranscend }]);
 }
 function confirmAscendBeyond() {
@@ -5130,7 +5150,7 @@ function confirmAscendBeyond() {
     `You will gain <b class="v-astral" style="color:var(--astral)">+${fmt(g)} Astral</b>${refund > 0 ? ` (plus <b class="v-astral" style="color:var(--astral)">${fmt(refund)}</b> refunded from your hero)` : ""} → balance ${fmt((G.astral || 0) + g + refund)}.<br/><br/>
      <b>Wipes:</b> the entire Aether layer — your Aether balance <b>and</b> everything it earned (that +${Math.round(aetherGoldBonus() * 100)}% gold bonus resets to 0), plus the entire Essence layer (and its +${Math.round(essenceBonus() * 100)}% damage bonus), plus the run and your hero (back to Novice, level 0).<br/>
      <b>Keeps &amp; grows:</b> Astral — the one thing this reset never touches. Each astral ever earned grants <b>+40% aether gained on every future Transcend</b> (you'd be at +${Math.round((((G.astralEarned || 0) + g) * 0.4) * 100)}%), so you re-climb past your old Aether total faster than you built it. It also now grants <b>+5% damage, permanently</b> (you'd be at +${Math.round((((G.astralEarned || 0) + g) * 5))}%) — unlike the rest of this reset, that number never goes back to zero. Also unlocks the <b>tier-5 classes</b>.<br/><br/>
-     <i>This is the biggest reset in the game. The payoff is real but not instant — expect the first cycle to feel rough.</i>`,
+     <i>This is the biggest reset in the game. The payoff is real but not instant — expect the first cycle to feel rough.</i>${prestigeWarning("ascendBeyond") ? `<br/><br/><b style="color:#f0883e">⚠️ ${prestigeWarning("ascendBeyond")}</b>` : ""}`,
     [{ label: "Not yet", fn: hideModal }, { label: "Ascend Beyond", primary: true, fn: doAscendBeyond }]);
 }
 function confirmRestart() {
@@ -5138,6 +5158,32 @@ function confirmRestart() {
     `Puts you back at <b>wave 1</b> with a fresh board (gold, towers, income and wave reset).<br/><br/>
      You <b>keep</b> your Essence, Aether &amp; Astral and their bonuses, but gain <b>no</b> reward. For a reward, use <b>Rebuild</b>.`,
     [{ label: "Cancel", fn: hideModal }, { label: "Restart", primary: true, fn: restartRun }]);
+}
+// ---------- prestige advice (v7.4) ----------
+// Simulated play showed one natural-looking choice costing ~7× the time to Tier 5: "I'm stuck, so
+// take the biggest reset I can." Each layer only helps the hero at one point — Essence buys Tier 3,
+// Aether Tier 4, Astral Tier 5 — and Transcend / Ascend Beyond wipe the currency the hero needs
+// before that point. The Prestige menu now says what the hero needs next, marks the reset that
+// pays for it, and warns (doesn't block) on a reset that would wipe progress toward it.
+const TIER_CURRENCY_RESET = { essence: "rebuild", aether: "transcend", astral: "ascendBeyond" };
+// the hero's next ascend: the remembered path's next class, else the cheapest available option
+function heroNextStep() {
+  const path = G.heroPath || [], next = path[path.indexOf(G.heroClass) + 1];
+  const node = next && CLASS_TREE[next] && CLASS_TREE[next].ascend ? CLASS_TREE[next] : (ascendOptions()[0] || null);
+  if (!node || !node.ascend) return null;
+  return { node, tier: node.tier, currency: node.ascend.currency, cost: effectiveAscendCost(node), mastery: effectiveMastery(node) };
+}
+function prestigeWarning(layer) {
+  const tier = heroTierNow();
+  if (layer === "transcend" && tier < 3)
+    return `Best once your hero reaches Tier 3. Transcending now sends your hero back to Novice and wipes the Essence that pays for Tier 3 — Aether only helps once Tier 4 is next.`;
+  if (layer === "ascendBeyond" && tier < 4)
+    return `Best once your hero reaches Tier 4. Ascending Beyond now sends your hero back to Novice and wipes the Aether that pays for Tier 4 — Astral only helps once Tier 5 is next.`;
+  return null;
+}
+function prestigeRecommended(layer) {
+  const s = heroNextStep();
+  return !!(s && TIER_CURRENCY_RESET[s.currency] === layer && !prestigeWarning(layer));
 }
 function openPrestige() {
   if (G.daily) { toast("📅 Prestige is off in the Daily Challenge — it's one run, start to finish.", "#56d0ff"); return; }
@@ -5150,6 +5196,23 @@ function openPrestige() {
       mEl.innerHTML = `⏱️ <b>+${momentumPct}%</b> momentum bonus on every gain below — grows the longer you stay in this run. Resets when you prestige.`;
       body.appendChild(mEl);
     }
+    // what the hero needs next, and which reset pays for it
+    const step = heroNextStep();
+    if (step) {
+      const cur = CURRENCIES[step.currency];
+      const how = step.currency === "gold" ? "just keep playing this run"
+        : step.currency === "essence" ? "Rebuild earns it" : step.currency === "aether" ? "Transcend earns it" : "Ascend Beyond earns it";
+      const nEl = document.createElement("p");
+      nEl.style.cssText = "margin:0 0 12px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;";
+      nEl.innerHTML = `🎯 <b>Your hero's next step:</b> ${step.node.icon} ${step.node.name} (Tier ${step.tier}) — needs hero level ${step.mastery} and ${fmt(step.cost)} ${cur.name}. <span style="color:var(--dim)">${how}.</span>`;
+      body.appendChild(nEl);
+    }
+    const advise = (btn, layer) => {
+      const warn = prestigeWarning(layer);
+      const sub = btn.querySelector(".sub");
+      if (warn && sub) sub.innerHTML += `<br/><b style="color:var(--orange, #f0883e)">⚠️ ${warn}</b>`;
+      else if (prestigeRecommended(layer) && sub) sub.innerHTML += `<br/><b style="color:var(--green)">✅ This is the reset your next step needs.</b>`;
+    };
     // Rebuild
     const rb = document.createElement("button"); rb.className = "action prestige";
     rb.disabled = pe < 1;
@@ -5157,6 +5220,7 @@ function openPrestige() {
       ? `Rebuild locked <span class="sub">Earn ${fmt(1000)} lifetime gold this run for 1st Essence — ${Math.min(99, Math.floor(G.totalEarned / 1000 * 100))}%</span>`
       : `Rebuild → +${fmt(pe)} Essence <span class="sub">Resets the run for essence (+${ESSENCE_BONUS_PCT}% dmg &amp; income each, permanent).</span>`;
     if (pe >= 1) rb.onclick = shopLv("quickRebuild") >= 1 ? doPrestige : confirmRebuild;
+    if (pe >= 1) advise(rb, "rebuild");
     body.appendChild(rb);
     // Transcend
     const tb = document.createElement("button"); tb.className = "action transcend";
@@ -5165,6 +5229,7 @@ function openPrestige() {
       ? `Transcend locked <span class="sub">Earn ${fmt(50)} lifetime Essence for 1st Aether — ${Math.min(99, Math.floor((G.essenceEarned || 0) / 50 * 100))}%</span>`
       : `Transcend → +${fmt(pa)} Aether <span class="sub">Wipes the essence layer for aether (+50% gold each). Unlocks tier-4.</span>`;
     if (pa >= 1) tb.onclick = confirmTranscend;
+    if (pa >= 1) advise(tb, "transcend");
     body.appendChild(tb);
     // Ascend Beyond
     const ab = document.createElement("button"); ab.className = "action ascendbeyond";
@@ -5173,6 +5238,7 @@ function openPrestige() {
       ? `Ascend Beyond locked <span class="sub">Earn ${fmt(25)} lifetime Aether for 1st Astral — ${Math.min(99, Math.floor((G.aetherEarned || 0) / 25 * 100))}%</span>`
       : `Ascend Beyond → +${fmt(pas)} Astral <span class="sub">Wipes Aether AND Essence, resets your hero — for +40% aether/Transcend and +5% dmg per astral, forever. Unlocks tier-5.</span>`;
     if (pas >= 1) ab.onclick = confirmAscendBeyond;
+    if (pas >= 1) advise(ab, "ascendBeyond");
     body.appendChild(ab);
     // Restart
     const sb = document.createElement("button"); sb.className = "action danger";
@@ -5306,6 +5372,19 @@ function refreshHero() {
     label.style.cssText = "font-size:11px;color:var(--dim);margin:2px 2px 6px;";
     label.textContent = "Ascend (keeps hero level):";
     branch.appendChild(label);
+    // auto re-climb indicator: only while there's still a remembered step ahead of the hero
+    const path = G.heroPath || [];
+    if (!G.daily && path.length && path.indexOf(G.heroClass) < path.length - 1) {
+      const pl = document.createElement("div");
+      pl.style.cssText = "font-size:11px;color:var(--text);margin:0 2px 6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;";
+      pl.innerHTML = `<span>🔁 Re-climbing your path automatically: <b>${heroPathText()}</b></span>`;
+      const clear = document.createElement("button");
+      clear.textContent = "Choose a new path";
+      clear.style.cssText = "font-size:11px;padding:2px 8px;border-radius:6px;border:1px solid var(--line);background:var(--panel2);color:var(--text);cursor:pointer;";
+      clear.onclick = () => { G.heroPath = []; toast("Auto re-climb off — your next ascend sets a new path", "#8b98a9"); refreshHero(); };
+      pl.appendChild(clear);
+      branch.appendChild(pl);
+    }
     for (const node of opts) {
       const id = nodeId(node);
       const cur = CURRENCIES[node.ascend.currency];
@@ -5858,6 +5937,12 @@ function load(mapId) {
     if (G.verdant === undefined) G.verdant = 0;
     if (G.riftCd === undefined) G.riftCd = 0;
     if (!G.constellation) G.constellation = {};
+    // saves from before v7.4 have no remembered path: rebuild it from the current class's lineage
+    if ((!G.heroPath || !G.heroPath.length) && CLASS_TREE[G.heroClass] && G.heroClass !== "novice") {
+      const chain = []; let id = G.heroClass;
+      while (id && id !== "novice" && CLASS_TREE[id]) { chain.unshift(id); const n = CLASS_TREE[id]; id = n.parent || (n.parents && n.parents[0]); }
+      G.heroPath = chain;
+    }
     // existing tier-4 heroes should already have the aether-bag flag
     if (CLASS_TREE[G.heroClass] && (CLASS_TREE[G.heroClass].tier || 1) >= 4) G.reachedT4 = true;
     if (CLASS_TREE[G.heroClass] && (CLASS_TREE[G.heroClass].tier || 1) >= 5) G.reachedT5 = true;

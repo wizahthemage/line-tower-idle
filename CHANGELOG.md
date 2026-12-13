@@ -5,6 +5,21 @@ preserved below exactly as it was written in ROADMAP.md (running notes, newest a
 
 <!-- NEW-ENTRIES -->
 
+## v7.4 — 2026-12-13
+
+From the "is it enjoyable?" review: the two highest-value fixes.
+
+**Prestige advice: the reset trap.** Simulated play showed that one natural-looking choice ("I'm stuck, so I'll take the biggest reset available") took ~7× longer to reach Tier 5: 328 minutes against 45. Each reset only helps the hero at one point (Essence buys Tier 3, Aether Tier 4, Astral Tier 5), and Transcend / Ascend Beyond wipe the currency the hero needs before that point. The Prestige menu now:
+- shows **your hero's next step**: the class, the level it needs, the cost, and which reset earns it;
+- marks the reset that pays for that step with ✅;
+- **warns** on Transcend until the hero is Tier 3, and on Ascend Beyond until Tier 4, saying exactly what would be wiped. The confirm dialogs repeat the warning. It's advice, not a block: players keep the choice.
+
+**Class continuity: automatic re-climb.** Transcend and Ascend Beyond send the hero back to Novice. With the veteran discount the re-climb is quick, so redoing it by hand was pure busywork, three times in a typical first hour. The game now remembers your class path (e.g. Warrior → Knight → Templar) and the hero **re-ascends along it on its own** as each step becomes affordable, at the same costs. The hero panel shows the path with a **Choose a new path** button, so switching classes to collect another tower is still one click away. Branching off by hand records the new path. Saves from before this version get their path rebuilt from the hero's current class lineage.
+
+*Pacing effect (simulated):* minutes to Tier 5 for a player checking in every 5 min drops from 95 → 80; every 1 min 56 → 55; every 5 s 47 → 45. The biggest win goes to relaxed players, whose re-climbs no longer wait for their next visit.
+
+Full 11-bot regression: 0 findings.
+
 ## v7.3 — 2026-12-13
 
 **Pacing simulator.** New in `bots.js`: `LTI_BOTS.runPacing(cfg)` / `runPacingQueue(cfgs)` play whole runs roughly the way a person would. The bot checks in on a cadence, follows one class path, builds and upgrades towers, buys shop and Constellation upgrades, and prestiges by a chosen style. Each run records the real milestone log, with "active" time meaning simulated real time (game time ÷ the speed the player runs at). Runs advance in background slices and never touch real saves. Bots act instantly with perfect information, so the times are a lower bound for a human.
