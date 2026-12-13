@@ -262,6 +262,22 @@
         // deliberately no ascend(), no prestige — this is the "never resets" edge case
       },
     },
+    artifactCollector: {
+      desc: "Holds all 12 artifacts (random rolls and levels) through a long no-prestige run, so every always-on artifact effect (v7.2) runs under the invariant and save/load checks.",
+      init() {
+        ensureStarterTowers("arrow"); ensureOneOfEachBaseTower();
+        G.artifacts = {}; G.artifactLevels = {};
+        for (const id in ARTIFACT_INFO) {
+          G.artifacts[id] = { dmg: 2 + Math.random() * 6, bonus: 2 + Math.random() * 6 };
+          G.artifactLevels[id] = Math.floor(Math.random() * 12);
+        }
+      },
+      step() {
+        ensureOneOfEachBaseTower();
+        maxAllTowers(true);
+        maxUpgradeHero();
+      },
+    },
     warriorSpecialist: makeSpecialist("warrior"),
     mageSpecialist: makeSpecialist("mage"),
     archerSpecialist: makeSpecialist("archer"),

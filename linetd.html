@@ -1055,26 +1055,25 @@ const CLASS_TOWER = {
   sovereign: "bulwark", archon: "cataclysm", astralwarden: "oblivion",
 };
 
-// ---------- artifacts: one per tier-4 class, permanent +dmg AND a class-flavored bonus ----------
+// ---------- artifacts: one per tier-4 class, permanent +dmg AND a unique always-on effect ----------
 // Each artifact rolls TWO independent values on ascend/reroll: a universal +damage roll
-// (feeds dmgMult(), same shape for every class) and a bonus roll that boosts the specific
-// trait mechanic that class is known for — reusing the existing trait-engine hooks (no new
-// mechanics; the bonus is just folded into each hook's existing const*Mult() function,
-// right alongside the Constellation Board's own contribution to that same hook). Both
-// rolls keep the better of old/new independently; neither ever downgrades on a reroll.
+// (feeds dmgMult(), same shape for every class) and a bonus roll that sets the strength of
+// that artifact's own effect (see "unique artifact effects" below; v7.2 — before that the
+// bonus only boosted the hero's matching class trait). Both rolls keep the better of
+// old/new independently; neither ever downgrades on a reroll.
 const ARTIFACT_INFO = {
-  templar:      { name: "Aegis of the Faithful", icon: "🛡️", bonusLabel: "heal-on-hit chance" },
-  crusader:     { name: "Zealot's Warhammer",    icon: "🔨", bonusLabel: "boss damage" },
-  warlord:      { name: "Banner of Conquest",    icon: "🚩", bonusLabel: "cleave damage" },
-  ravager:      { name: "Bloodletter's Fang",    icon: "💧", bonusLabel: "bleed damage" },
-  archmage:     { name: "Meteor Shard",          icon: "☄️", bonusLabel: "burn damage" },
-  stormcaller:  { name: "Storm-Bound Coil",      icon: "⚡", bonusLabel: "chain damage" },
-  necromancer:  { name: "Bone Reliquary",        icon: "🦴", bonusLabel: "minion damage" },
-  demonologist: { name: "Pact Sigil",            icon: "📜", bonusLabel: "curse damage" },
-  sharpshooter: { name: "Deadeye Lens",          icon: "🔭", bonusLabel: "crit damage" },
-  beastmaster:  { name: "Alpha's Collar",        icon: "🐾", bonusLabel: "minion damage" },
-  saboteur:     { name: "Detonator Core",        icon: "💥", bonusLabel: "trap damage" },
-  warden:       { name: "Frostbound Talisman",   icon: "❄️", bonusLabel: "trap damage" },
+  templar:      { name: "Aegis of the Faithful", icon: "🛡️" },
+  crusader:     { name: "Zealot's Warhammer",    icon: "🔨" },
+  warlord:      { name: "Banner of Conquest",    icon: "🚩" },
+  ravager:      { name: "Bloodletter's Fang",    icon: "💧" },
+  archmage:     { name: "Meteor Shard",          icon: "☄️" },
+  stormcaller:  { name: "Storm-Bound Coil",      icon: "⚡" },
+  necromancer:  { name: "Bone Reliquary",        icon: "🦴" },
+  demonologist: { name: "Pact Sigil",            icon: "📜" },
+  sharpshooter: { name: "Deadeye Lens",          icon: "🔭" },
+  beastmaster:  { name: "Alpha's Collar",        icon: "🐾" },
+  saboteur:     { name: "Detonator Core",        icon: "💥" },
+  warden:       { name: "Frostbound Talisman",   icon: "❄️" },
 };
 const ARTIFACT_MIN = 2, ARTIFACT_MAX = 8; // % roll range, both the dmg roll and the bonus roll
 function rollArtifact() { return ARTIFACT_MIN + Math.random() * (ARTIFACT_MAX - ARTIFACT_MIN); }
@@ -1090,7 +1089,7 @@ function tryRollArtifact(classId) {
   const improved = !prev || dmg > prev.dmg || bonus > prev.bonus;
   if (improved) {
     G.artifacts[classId] = { dmg, bonus };
-    toast((prev ? "🏺 Artifact improved: " : "🏺 Artifact found: ") + info.name + " (+" + dmg.toFixed(1) + "% dmg, +" + bonus.toFixed(1) + "% " + info.bonusLabel + ")", "#ffd479");
+    toast((prev ? "🏺 Artifact improved: " : "🏺 Artifact found: ") + info.name + " — +" + dmg.toFixed(1) + "% dmg · " + artifactEffectText(classId), "#ffd479");
   }
 }
 function totalArtifactBonus() {
@@ -1118,6 +1117,161 @@ function artifactShardCurrency(classId) {
 }
 function artifactLv(classId) { return (G.artifactLevels && G.artifactLevels[classId]) || 0; }
 function artifactLevelCost(classId) { return Math.ceil(3 * Math.pow(1.4, artifactLv(classId))); }
+
+// ---------- unique artifact effects (v7.2) ----------
+// Before v7.2 each artifact's bonus roll only boosted the hero's own attack for that one class's
+// trait, so at most one artifact's bonus was ever doing anything. Now every artifact you've found
+// has its own always-on effect, whatever class you're playing. Strength scales off the same bonus
+// roll + level as before: p = artifactBonusFor(id), about 0.02-0.08 when found, +0.005 per level.
+// The universal +damage roll is unchanged.
+const ART = {}; // per-tick cache of each artifact's p (0 = not found); refreshed at the top of tick()
+function ap(id) { return ART[id] || 0; }
+const ART_FX = {
+  sanctuaryShield: (p) => 2 + Math.round(p * 40), // + max shield
+  sanctuaryChance: (p) => 0.08 + 2 * p,           // chance a kill refills 1 shield (at most once a second)
+  smitePct: (p) => 0.04 + p,                      // of a boss's max HP, on its first direct hit
+  bossTaken: (p) => 1 + 2 * p,                    // all damage bosses take
+  rallyHaste: (p) => 0.25 + 3 * p,                // extra tower attack speed while Rally lasts
+  contagionShare: (p) => 0.8 + 4 * p,             // share of the dead creep's strongest bleed passed on (refreshes, never stacks)
+  meteorMult: (p) => 3 + 20 * p,                  // meteor damage, × your strongest tower's hit
+  overchargeChance: (p) => 0.04 + p,              // per tower hit
+  raiseChance: (p) => 0.08 + 2 * p,               // per cursed/plagued kill
+  pactTaken: (p) => 1.1 + 2 * p,                  // damage cursed creeps take, from everything
+  headshotChance: (p) => 0.05 + p,                // tower crit chance (×2)
+  huntTaken: (p) => 1.1 + 2 * p,                  // tower damage to creeps the wolf has bitten
+  mineMult: (p) => 3 + 20 * p,                    // mine damage, × your strongest tower's hit
+  shatterTaken: (p) => 1.1 + 2 * p,               // direct damage to slowed creeps
+};
+const pct = (x) => Math.round(x * 100) + "%";
+// one line per artifact for the Artifacts screen and the "found" toast, with live numbers
+const ARTIFACT_EFFECTS = {
+  templar:      { name: "Sanctuary",   text: (p) => `+${ART_FX.sanctuaryShield(p)} max shield; kills have a ${pct(ART_FX.sanctuaryChance(p))} chance to restore 1 shield (at most once a second)` },
+  crusader:     { name: "Smite",       text: (p) => `a boss's first hit takes ${pct(ART_FX.smitePct(p))} of its max HP, and bosses take +${pct(ART_FX.bossTaken(p) - 1)} damage` },
+  warlord:      { name: "Rally",       text: (p) => `every 20 kills, all towers attack ${pct(ART_FX.rallyHaste(p))} faster for 5s` },
+  ravager:      { name: "Contagion",   text: (p) => `a bleeding creep's bleed jumps to the 2 nearest creeps when it dies (at ${pct(ART_FX.contagionShare(p))} strength)` },
+  archmage:     { name: "Meteor",      text: (p) => `every 15s a meteor hits the densest group for ${ART_FX.meteorMult(p).toFixed(1)}× your strongest tower's hit (Magic) + burn` },
+  stormcaller:  { name: "Overcharge",  text: (p) => `tower hits have a ${pct(ART_FX.overchargeChance(p))} chance to arc to 2 nearby creeps for half damage` },
+  necromancer:  { name: "Raise Dead",  text: (p) => `cursed or plagued creeps have a ${pct(ART_FX.raiseChance(p))} chance to rise as an 8s skeleton ally (max 4)` },
+  demonologist: { name: "Pact",        text: (p) => `cursed creeps take +${pct(ART_FX.pactTaken(p) - 1)} damage from every source` },
+  sharpshooter: { name: "Headshot",    text: (p) => `towers crit for ×2 ${pct(ART_FX.headshotChance(p))} of the time; crits finish off non-boss creeps under 15% HP` },
+  beastmaster:  { name: "Hunt",        text: (p) => `a wolf companion patrols the path; creeps it bites take +${pct(ART_FX.huntTaken(p) - 1)} tower damage for 4s` },
+  saboteur:     { name: "Minefield",   text: (p) => `every 8th kill leaves a mine that explodes for ${ART_FX.mineMult(p).toFixed(1)}× your strongest tower's hit (max 6)` },
+  warden:       { name: "Shatter",     text: (p) => `slowed creeps ignore Armored/Runed resistance and take +${pct(ART_FX.shatterTaken(p) - 1)} direct damage` },
+};
+function artifactEffectText(id) { const e = ARTIFACT_EFFECTS[id]; return e.name + ": " + e.text(artifactBonusFor(id)); }
+function refreshArtifactPowers() { for (const id in ARTIFACT_INFO) ART[id] = artifactBonusFor(id); }
+// strongest single tower hit, for effects that scale with your board (Meteor, mines, summons).
+// towerStats() scans auras, so recompute at most every 2s of game time, not every tick.
+let artStrongHit = 0, artStrongT = 0;
+function strongestHit() {
+  if (artStrongT > 0) return artStrongHit;
+  artStrongT = 2;
+  let best = 0;
+  for (const k in G.towers) { const s = towerStats(G.towers[k]); if (s.dmg > best) best = s.dmg; }
+  artStrongHit = best || heroStats().dmg;
+  return artStrongHit;
+}
+// damage multiplier from artifacts that applies to EVERY source, DoT ticks included
+function takenMult(cr) {
+  let m = 1;
+  if (cr.boss && ap("crusader")) m *= ART_FX.bossTaken(ap("crusader"));
+  if (ap("demonologist") && cr.dots && cr.dots.some((d) => d.kind === "curse")) m *= ART_FX.pactTaken(ap("demonologist"));
+  return m;
+}
+// runs at the top of every tick()
+function updateArtifacts(dt) {
+  refreshArtifactPowers();
+  artStrongT -= dt;
+  if (G.rallyT > 0) G.rallyT -= dt;
+  if (G.sanctuaryCd > 0) G.sanctuaryCd -= dt;
+  // Meteor
+  // counts down continuously; once due, it waits for the first creep on the field
+  if (ap("archmage")) {
+    G.meteorT = (G.meteorT === undefined ? 15 : G.meteorT) - dt;
+    if (G.meteorT <= 0 && creeps.some((c) => c.hp > 0)) { G.meteorT = 15; castMeteor(); }
+  }
+  // Hunt: keep exactly one companion wolf on the path
+  if (ap("beastmaster")) {
+    let wolf = entities.find((e) => e.hunt);
+    if (!wolf) {
+      const map = activeMap(), dist = Math.max(0, map.totalLen - 2), p = pathPointAt(map, dist);
+      wolf = { kind: "minion", hunt: true, x: p.x, y: p.y, dist, rate: 1.0, cd: 0, range: 3, life: Infinity,
+               color: "#3fb950", icon: "🐺", roam: true, speed: 1.4, dtype: "physical", dmg: 0 };
+      entities.push(wolf);
+    }
+    wolf.dmg = strongestHit() * 0.3;
+  }
+}
+function castMeteor() {
+  let center = null, most = -1;
+  for (const a of creeps) {
+    if (a.hp <= 0) continue;
+    let n = 0;
+    for (const b of creeps) { if (b.hp > 0) { const dx = a.x - b.x, dy = a.y - b.y; if (dx * dx + dy * dy <= 2.25) n++; } }
+    if (n > most) { most = n; center = a; }
+  }
+  if (!center) return;
+  const dmg = strongestHit() * ART_FX.meteorMult(ap("archmage")), cx = center.x, cy = center.y;
+  for (const o of creeps) {
+    if (o.hp <= 0) continue;
+    const dx = o.x - cx, dy = o.y - cy;
+    if (dx * dx + dy * dy > 2.25) continue;
+    o.hp -= dmg * resistMult(o, "magic");
+    applyDot(o, "burn", dmg * 0.1, 3);
+  }
+  shots.push({ ax: cx, ay: cy, bx: cx, by: cy, life: 0.5, color: "#ff7b29", splash: true, sr: 1.5, tx: cx, ty: cy });
+  floats.push({ x: cx, y: cy - 0.5, vy: 0.8, life: 1.0, max: 1.0, text: "☄️", color: "#ff7b29" });
+  playTone(110, 0.35, { type: "sawtooth", freqEnd: 55, volume: 0.06 });
+}
+// Overcharge: a tower hit arcs to the 2 nearest other creeps (never chains further)
+function overchargeArc(from, dmg) {
+  const near = creeps.filter((c) => c !== from && c.hp > 0 && (c.x - from.x) ** 2 + (c.y - from.y) ** 2 <= 4)
+    .sort((a, b) => ((a.x - from.x) ** 2 + (a.y - from.y) ** 2) - ((b.x - from.x) ** 2 + (b.y - from.y) ** 2)).slice(0, 2);
+  for (const c of near) {
+    c.hp -= dmg * resistMult(c, "magic");
+    shots.push({ arc: true, ax: from.x, ay: from.y, bx: c.x, by: c.y, life: 0.12, color: "#79c0ff" });
+  }
+}
+// called once per kill, from the dead-collection pass in tick()
+function onArtifactKill(cr) {
+  if (ap("templar") && !(G.sanctuaryCd > 0) && G.shield < effectiveMaxShield() && Math.random() < ART_FX.sanctuaryChance(ap("templar"))) {
+    G.shield = Math.min(effectiveMaxShield(), (G.shield || 0) + 1); G.sanctuaryCd = 1;
+  }
+  if (ap("warlord") && (G.rallyKills = (G.rallyKills || 0) + 1) >= 20) {
+    G.rallyKills = 0; G.rallyT = 5;
+    const h = heroPos(); floats.push({ x: h.x, y: h.y - 0.8, vy: 0.8, life: 1.2, max: 1.2, text: "🚩 Rally!", color: "#f0883e" });
+  }
+  if (ap("ravager") && cr.dots) {
+    // pass on the STRONGEST single bleed (not the sum), and refresh rather than stack on the
+    // receiver — summing + stacking compounded geometrically through a dense wave (one artifact
+    // was worth +8 waves on its own in testing); this way each hop decays
+    const top = cr.dots.reduce((m, d) => d.kind === "bleed" && d.dps > m ? d.dps : m, 0);
+    if (top > 0) {
+      const dps = top * ART_FX.contagionShare(ap("ravager"));
+      const near = creeps.filter((c) => c !== cr && c.hp > 0 && (c.x - cr.x) ** 2 + (c.y - cr.y) ** 2 <= 6.25)
+        .sort((a, b) => ((a.x - cr.x) ** 2 + (a.y - cr.y) ** 2) - ((b.x - cr.x) ** 2 + (b.y - cr.y) ** 2)).slice(0, 2);
+      for (const c of near) {
+        const ex = c.dots && c.dots.find((d) => d.contagion);
+        if (ex) { ex.dps = Math.max(ex.dps, dps); ex.t = 3; continue; }
+        const n = c.dots ? c.dots.length : 0;
+        applyDot(c, "bleed", dps, 3);
+        if (c.dots && c.dots.length > n) c.dots[c.dots.length - 1].contagion = true;
+      }
+    }
+  }
+  if (ap("necromancer") && cr.dots && cr.dots.some((d) => d.kind === "curse" || d.kind === "plague")
+      && entities.filter((e) => e.raised).length < 4 && Math.random() < ART_FX.raiseChance(ap("necromancer"))) {
+    entities.push({ kind: "minion", raised: true, x: cr.x, y: cr.y, dist: cr.dist || 0, rate: 1.0, cd: 0, range: 3, life: 8,
+                    color: "#a371f7", icon: "💀", roam: false, speed: 1.2, dtype: "physical", dmg: strongestHit() * 0.5 });
+  }
+  if (ap("saboteur") && (G.mineKills = (G.mineKills || 0) + 1) >= 8) {
+    G.mineKills = 0;
+    if (entities.filter((e) => e.mine).length < 6) {
+      entities.push({ kind: "trap", variant: "bomb", mine: true, x: cr.x, y: cr.y, radius: 0.9, charges: 1, life: 20,
+                      dtype: "physical", dmg: strongestHit() * ART_FX.mineMult(ap("saboteur")) });
+    }
+  }
+}
 function buyArtifactLevel(classId, btn) {
   if (!G.artifacts || !G.artifacts[classId]) return; // must have found this artifact first
   const cur = artifactShardCurrency(classId), cost = artifactLevelCost(classId);
@@ -1771,7 +1925,7 @@ function shopEssenceBagMult() { return 1 + shopLv("essenceBags") * 0.1; }
 function applyShopStartBonuses() { G.gold += shopStartGoldBonus(); }
 function effectiveMaxLives() { return G.maxLives + shopMaxLivesBonus(); }
 function shopMaxShieldBonus() { return shopLv("aegisPlating") * 5; } // +5 max shield/level, uncapped
-function effectiveMaxShield() { return shopMaxShieldBonus(); }
+function effectiveMaxShield() { return shopMaxShieldBonus() + (ap("templar") ? ART_FX.sanctuaryShield(ap("templar")) : 0); }
 // ---------- Shield: absorbs leak damage before lives, regenerates passively ----------
 // Three archetype-flavored defensive levers, deliberately non-redundant: Warrior tanks more
 // (bigger/faster-regenerating shield), Mage sometimes negates the hit entirely after it lands,
@@ -1885,23 +2039,18 @@ function updateConstellationButton(btn, id) {
 // "AoE splash" classes, so which bonus applies depends on the hero's current archetype.
 function constCleaveMult() {
   const a = archetypeOf(G.heroClass);
-  if (a === "warrior") return 1 + constLv("emberCleave") * 0.08 + artifactBonusFor("warlord");
+  if (a === "warrior") return 1 + constLv("emberCleave") * 0.08;
   if (a === "mage") return 1 + constLv("arcaneSplash") * 0.08;
   return 1;
 }
-function constBossMult() { return 1 + constLv("emberBossbonus") * 0.20 + artifactBonusFor("crusader"); }
-function constBleedMult() { return 1 + constLv("emberBleed") * 0.10 + artifactBonusFor("ravager"); }
-function constHealChanceMult() { return 1 + constLv("emberHeal") * 0.15 + artifactBonusFor("templar"); }
-function constBurnMult() { return 1 + constLv("arcaneBurn") * 0.10 + artifactBonusFor("archmage"); }
-function constChainDmgMult() { return 1 + constLv("arcaneChainDmg") * 0.08 + artifactBonusFor("stormcaller"); }
+function constBossMult() { return 1 + constLv("emberBossbonus") * 0.20; }
+function constBleedMult() { return 1 + constLv("emberBleed") * 0.10; }
+function constHealChanceMult() { return 1 + constLv("emberHeal") * 0.15; }
+function constBurnMult() { return 1 + constLv("arcaneBurn") * 0.10; }
+function constChainDmgMult() { return 1 + constLv("arcaneChainDmg") * 0.08; }
 function constChainJumpsBonus() { return constLv("arcaneChainJumps"); }
 function constCritChanceBonus() { return constLv("verdantCrit") * 0.03; }
-function constCritDmgMult() { return 1 + constLv("verdantCritDmg") * 0.15 + artifactBonusFor("sharpshooter"); }
-// curse/minion/trap have no Constellation upgrades (out of scope when that system shipped),
-// but they still get an Artifact bonus hook now — same shape as the functions above.
-function artifactCurseMult() { return 1 + artifactBonusFor("demonologist"); }
-function artifactMinionMult() { return 1 + artifactBonusFor("necromancer") + artifactBonusFor("beastmaster"); }
-function artifactTrapMult() { return 1 + artifactBonusFor("saboteur") + artifactBonusFor("warden"); }
+function constCritDmgMult() { return 1 + constLv("verdantCritDmg") * 0.15; }
 function constPierceBonus() { return constLv("verdantPierce"); }
 function constSpeedMult() { return archetypeOf(G.heroClass) === "archer" ? 1 + constLv("verdantSpeed") * 0.05 : 1; }
 
@@ -2661,7 +2810,7 @@ function updateCombat(dt) {
     const t = G.towers[key];
     const def = TOWER_TYPES[t.type];
     if (def.regen || def.spawn) updateSupportTower(t, def, dt); // passive support (life regen / summons)
-    t.cd = (t.cd || 0) - dt;
+    t.cd = (t.cd || 0) - dt * (G.rallyT > 0 ? 1 + ART_FX.rallyHaste(ap("warlord")) : 1); // Rally artifact
     if (t.cd > 0) continue;
     const s = towerStats(t);
     if (s.dmg <= 0 && s.dotDps <= 0) { t.cd = 99; continue; } // pure-support tower (e.g. War Standard) doesn't shoot
@@ -2675,10 +2824,13 @@ function updateCombat(dt) {
   for (const sh of shots) sh.life -= dt;
   shots = shots.filter((s) => s.life > 0);
 
+  // Smite artifact damage queued by resistMult() this tick
+  for (const cr of creeps) if (cr.smitePending) { cr.hp -= cr.smitePending; cr.smitePending = 0; }
   // damage-over-time (bleed / burn / curse / plague)
   for (const cr of creeps) {
     if (cr.hp <= 0 || !cr.dots || !cr.dots.length) continue;
-    for (const d of cr.dots) { cr.hp -= d.dps * dt; d.t -= dt; }
+    const tm = takenMult(cr); // artifact effects that boost every damage source (Pact, Smite's boss bonus)
+    for (const d of cr.dots) { cr.hp -= d.dps * dt * tm; d.t -= dt; }
     cr.dots = cr.dots.filter((d) => d.t > 0);
   }
   // Regenerator wave-boss: heals a flat %/sec of max HP while alive — rewards sustained or
@@ -2708,6 +2860,7 @@ function updateCombat(dt) {
     if (cr.hp <= 0 && !cr.leaked && !cr.counted) {
       cr.counted = true;
       if (G.stats) G.stats.kills++;
+      onArtifactKill(cr);
       const g = cr.bounty * incomeMult() * speedGoldMult();
       addGold(g);
       if (G.showGoldPops) floats.push({ x: cr.x, y: cr.y - 0.3, vy: 0.9, life: 0.9, max: 0.9, text: "+" + fmt(g) });
@@ -2763,7 +2916,13 @@ function fireAt(t, s, target, tx, ty) {
     if (s.bossMult > 1 && cr.boss) d *= s.bossMult;
     if (s.hpMult > 1 && cr.hp > cr.maxHp * s.hpAbove) d *= s.hpMult;
     if (s.critChance > 0 && Math.random() < s.critChance) d *= s.critMult;
+    // artifacts: Headshot (global tower crit), Hunt (bitten creeps take more tower damage)
+    const headshot = ap("sharpshooter") > 0 && Math.random() < ART_FX.headshotChance(ap("sharpshooter"));
+    if (headshot) d *= 2;
+    if (cr.markUntil > G.runElapsed) d *= ART_FX.huntTaken(ap("beastmaster"));
     cr.hp -= d * resistMult(cr, dtype);
+    if (headshot && !cr.boss && cr.hp > 0 && cr.hp < cr.maxHp * 0.15) cr.hp = 0;
+    if (ap("stormcaller") && Math.random() < ART_FX.overchargeChance(ap("stormcaller"))) overchargeArc(cr, d * 0.5);
     if (s.slow > 0) { cr.slowT = s.slowDur; cr.slowAmt = Math.max(cr.slowAmt, s.slow); }
     if (s.dotDps > 0) applyDot(cr, s.dotKind || "poison", s.dotDps, s.dotDur);
     if (s.execute > 0 && cr.hp > 0 && cr.hp < cr.maxHp * s.execute) cr.hp = 0; // finish low-HP creeps
@@ -2876,6 +3035,7 @@ function onDefeat() {
 
 // ---------- main update ----------
 function tick(dt) {
+  updateArtifacts(dt);
   G.runElapsed = (G.runElapsed || 0) + dt;
   if (G.stats) G.stats.gameSec = (G.stats.gameSec || 0) + dt; // lifetime simulated time (milestone log)
   // passive income (with the high-speed gold bonus)
@@ -3165,7 +3325,19 @@ function dmgTypeTag(type) { const d = DMG_TYPES[towerDmgType(type)]; return `<b 
 function heroDmgType() { return archetypeOf(G.heroClass) === "mage" ? "magic" : "physical"; }
 // single choke point every direct-damage site multiplies by (was armorMult before v7.1)
 function resistMult(cr, type) {
-  return (cr.affix === "armored" && type === "physical") || (cr.affix === "runed" && type === "magic") ? RESIST_MULT : 1;
+  const resisted = (cr.affix === "armored" && type === "physical") || (cr.affix === "runed" && type === "magic");
+  const shatter = ap("warden") > 0 && cr.slowT > 0; // Shatter artifact: slowed creeps lose their resistance
+  let m = resisted && !shatter ? RESIST_MULT : 1;
+  if (shatter) m *= ART_FX.shatterTaken(ap("warden"));
+  // Smite artifact: a boss's first direct hit also takes a slice of its max HP. Queued, not applied
+  // here: every caller does `cr.hp -= dmg * resistMult(cr, …)`, which reads hp BEFORE this runs and
+  // would overwrite a change made in here. updateCombat() lands it later in the same tick.
+  if (cr.boss && !cr.smitten && ap("crusader")) {
+    cr.smitten = true;
+    cr.smitePending = cr.maxHp * ART_FX.smitePct(ap("crusader"));
+    floats.push({ x: cr.x, y: cr.y - 0.6, vy: 1.0, life: 1.0, max: 1.0, text: "🔨 Smite!", color: "#ffd479" });
+  }
+  return m * takenMult(cr);
 }
 function applyDot(cr, kind, dps, dur) {
   if (dps <= 0 || !cr.dots || cr.dots.length > 12) return;
@@ -3224,7 +3396,7 @@ function dealHeroHit(target, s, dmg) {
   // damage-over-time
   if (tr.includes("burn")) for (const cr of hit) applyDot(cr, "burn", dmg * 0.30 * constBurnMult(), 3); // burn spreads over the nova
   if (tr.includes("bleed")) applyDot(target, "bleed", dmg * 0.35 * constBleedMult(), 3);
-  if (tr.includes("dot")) applyDot(target, "curse", dmg * 0.35 * artifactCurseMult(), 4);
+  if (tr.includes("dot")) applyDot(target, "curse", dmg * 0.35, 4);
   if (tr.includes("plague")) applyDot(target, "plague", dmg * 0.35, 4);
   // heal a life on hit (Knight rarely, Templar often)
   if (tr.includes("heal") && G.lives < effectiveMaxLives() && Math.random() < (heroDef().tier >= 4 ? 0.06 : 0.02) * constHealChanceMult()) {
@@ -3264,7 +3436,7 @@ function trySpawnTrap(s) {
   const p = pathPointAt(map, Math.random() * map.totalLen);
   entities.push({
     kind: "trap", variant, x: p.x, y: p.y,
-    dmg: s.dmg * 2 * artifactTrapMult(), radius: variant === "bomb" ? 0.9 : 0.5, charges: 3, life: 18,
+    dmg: s.dmg * 2, radius: variant === "bomb" ? 0.9 : 0.5, charges: 3, life: 18,
     dtype: heroDmgType(),
   });
 }
@@ -3279,7 +3451,7 @@ function trySpawnMinion(s) {
   const p = pathPointAt(map, dist);
   entities.push({
     kind: "minion", x: p.x, y: p.y, dist,
-    dmg: s.dmg * (cls === "demonologist" ? 1.2 : 0.6) * artifactMinionMult(), rate: 1.0, cd: 0, range: 3,
+    dmg: s.dmg * (cls === "demonologist" ? 1.2 : 0.6), rate: 1.0, cd: 0, range: 3,
     life: 10, color: heroDef().color, icon, roam, speed: 1.2,
     dtype: heroDmgType(),
   });
@@ -3321,6 +3493,7 @@ function updateEntities(dt) {
       }
       if (best && bd2 <= e.range * e.range && e.cd <= 0) {
         best.hp -= e.dmg * resistMult(best, e.dtype || "physical"); e.cd = e.rate;
+        if (e.hunt) best.markUntil = G.runElapsed + 4; // Hunt artifact: the wolf's bite marks its target
         shots.push({ ax: e.x, ay: e.y, bx: best.x, by: best.y, life: 0.12, color: e.color });
       }
     }
@@ -4760,11 +4933,11 @@ function openArtifacts() {
     const artIds = Object.keys(ARTIFACT_INFO), gotArts = Object.keys(G.artifacts || {}).length;
     const intro = document.createElement("div");
     intro.style.cssText = "font-size:12px;color:var(--dim);margin-bottom:4px;";
-    intro.innerHTML = `Permanent trinkets, one per tier-4 class. Each rolls TWO amounts (2–8%
-      each) on ascend: a universal +damage bonus, and a bonus to that class's own signature
-      mechanic. Keeps only whichever roll beats what you already have — to reroll one,
-      Transcend/Ascend Beyond back to Novice and re-climb into that class. Once found, level it
-      up permanently with that archetype's rift shard for a flat bump to both rolls.`;
+    intro.innerHTML = `Permanent trinkets, one per tier-4 class, found by ascending into it. Each gives
+      a +damage bonus and its own <b>always-on effect</b> — active whatever class you're playing, so
+      every one you find adds to your toolkit. Both scale with the artifact's rolls (2–8%, keeping the
+      better of old/new; Transcend/Ascend Beyond and re-climb to reroll) and with its level, bought
+      with that archetype's rift shard.`;
     body.appendChild(intro);
     const head = document.createElement("div");
     head.style.cssText = "color:var(--gold);font-size:13px;font-weight:700;margin:10px 0 8px;";
@@ -4777,7 +4950,9 @@ function openArtifacts() {
       d.style.cssText = "display:flex;gap:8px;align-items:center;padding:7px 4px 2px;opacity:" + (on ? "1" : "0.5") + ";";
       d.innerHTML = `<span style="font-size:16px;">${on ? info.icon : "🔒"}</span>
         <span style="flex:1;"><b style="font-size:13px;color:${on ? "var(--gold)" : "var(--text)"}">${info.name}</b>
-        <span style="display:block;font-size:11px;color:var(--dim);">${on ? "+" + roll.dmg.toFixed(1) + "% damage · +" + roll.bonus.toFixed(1) + "% " + info.bonusLabel + (lv > 0 ? ` · Lv ${lv} (+${(lv * ARTIFACT_LEVEL_BONUS).toFixed(1)}% both)` : "") : "Ascend to " + (CLASS_TREE[id] ? CLASS_TREE[id].name : id) + " to roll this (+dmg, +" + info.bonusLabel + ")"}</span></span>`;
+        <span style="display:block;font-size:11px;color:var(--dim);">${on ? "+" + (roll.dmg + lv * ARTIFACT_LEVEL_BONUS).toFixed(1) + "% damage" + (lv > 0 ? ` · Lv ${lv}` : "")
+          : "Ascend to " + (CLASS_TREE[id] ? CLASS_TREE[id].name : id) + " to find it"}</span>
+        <span style="display:block;font-size:11px;color:${on ? "var(--text)" : "var(--dim)"};"><b>${ARTIFACT_EFFECTS[id].name}</b> — ${ARTIFACT_EFFECTS[id].text(on ? artifactBonusFor(id) : ARTIFACT_MIN / 100)}</span></span>`;
       body.appendChild(d);
       if (on) {
         const lvBtn = document.createElement("button");
