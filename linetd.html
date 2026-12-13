@@ -436,7 +436,7 @@
 </div>
 
 <div id="topbar">
-  <div class="title">Line Tower Idle <small>v7.4</small></div>
+  <div class="title">Line Tower Idle <small>v7.5</small></div>
   <div class="topbar-controls">
     <button id="btn-skip">Skip ▸</button>
     <button id="btn-speed">1× Speed</button>
@@ -1876,6 +1876,7 @@ const ESSENCE_SHOP = {
   headStart:    { name: "Head Start",    desc: "+20 starting gold on a new run",               base: 5, grow: 1.3  },
   sendDiscount: { name: "Send Discount", desc: "-1% send unit cost",                           max: 80, base: 5, grow: 1.45 },
   aegisPlating: { name: "Aegis Plating", desc: "+5 max shield, permanently",                   base: 4, grow: 1.3 },
+  towerSlots:   { name: "Expanded Grounds", desc: "+2 tower limit",                             max: 10, base: 6, grow: 1.7 },
 };
 const AETHER_SHOP = {
   essenceGain:  { name: "Astral Insight",  desc: "+5% essence gained per Rebuild",             base: 2, grow: 1.5 },
@@ -2333,6 +2334,7 @@ function doBuildTowerAt(type, c, r) {
   if (G.towers[key]) return false;
   const def = TOWER_TYPES[type];
   if (def.maxCount && countTowers(type) >= def.maxCount) return false;
+  if (towerCount() >= towerLimit()) return false; // the board limit (v7.5); also stops Auto-Fill
   const cost = towerCost(type);
   if (G.gold < cost) return false;
   G.gold -= cost;
@@ -2342,6 +2344,14 @@ function doBuildTowerAt(type, c, r) {
   sfxBuild();
   return true;
 }
+// ---------- tower limit (v7.5) ----------
+// Auto-Fill used to copy your last tower into every empty tile (128 on a full board), which made
+// tower choice, placement, damage types and set bonuses barely matter. The board now has a limit:
+// 16, +2 per hero tier above 1 (24 at Tier 5), +2 per level of the Expanded Grounds Essence
+// upgrade. Auto-Fill stops at it. Boards already over it keep their towers but can't add more.
+const TOWER_LIMIT_BASE = 16;
+function towerCount() { return Object.keys(G.towers).length; }
+function towerLimit() { return TOWER_LIMIT_BASE + 2 * (heroTierNow() - 1) + 2 * shopLv("towerSlots"); }
 function tryBuildAt(c, r) {
   if (r < 0 || r >= ROWS || c < 0 || c >= COLS || isPathBlocked(c, r)) return;
   const key = c + "," + r;
@@ -2349,6 +2359,7 @@ function tryBuildAt(c, r) {
   if (!selectedTower) { toast("Select a tower first", "#8b98a9"); return; }
   const def = TOWER_TYPES[selectedTower];
   if (def.maxCount && countTowers(selectedTower) >= def.maxCount) { toast(`Only ${def.maxCount} ${def.name} allowed`, "#f85149"); return; }
+  if (towerCount() >= towerLimit()) { toast(`Tower limit reached (${towerLimit()}) — sell one, ascend your hero, or buy Expanded Grounds`, "#f85149"); return; }
   if (G.gold < towerCost(selectedTower)) { toast("Not enough gold", "#f85149"); return; }
   doBuildTowerAt(selectedTower, c, r);
   refreshSide();
@@ -2733,39 +2744,83 @@ function rollAffix(cr) {
   } else cr.affix = "splitter";
 }
 
+// ---------- waves as packs (v7.5) ----------
+// Before: a wave queued 8 + 0.6×wave creeps, spawned one every 0.55s, and the next wave (every ~6s
+// past wave 50) REPLACED the unspawned queue — so only ~11 creeps per wave ever appeared, as an
+// endless trickle with the wave counter ticking past. Now each wave arrives in full as one pack
+// (at most PACK_CAP creeps), spawned inside the first half of its wave time, then a lull. Total HP
+// and gold per wave are matched to what actually spawned before (WAVE_SPAWN_GAP_OLD), so the
+// pacing is unchanged; only the shape is. Extra size becomes tougher creeps (or, under Swift
+// Waves' short timers, more but weaker ones).
+const PACK_CAP = 12;
+const WAVE_SPAWN_GAP_OLD = 0.55;
+// themed waves: same total HP and gold as a normal wave, a different shape to test your board
+const WAVE_THEMES = {
+  swarm:   { name: "Swarm",        icon: "🐜", desc: "twice as many, half as tough",      color: "#e3b341" },
+  elite:   { name: "Elite Pack",   icon: "💪", desc: "a few heavyweights",                 color: "#f85149" },
+  armored: { name: "Armored Host", icon: "🛡️", desc: "every creep resists Physical",       color: "#8b98a9" },
+  runed:   { name: "Runed Host",   icon: "🔷", desc: "every creep resists Magic",          color: "#79c0ff" },
+  runners: { name: "Runners",      icon: "💨", desc: "fast and fragile",                   color: "#3fb950" },
+};
+function rollWaveTheme(boss) {
+  if (boss || G.wave < 15 || Math.random() >= 0.35) return null;
+  const ids = Object.keys(WAVE_THEMES);
+  return ids[Math.floor(Math.random() * ids.length)];
+}
+let waveBanner = null; // { text, color, until (real ms) } — drawn over the board by draw()
 function startWave() {
-  const count = 8 + Math.floor(G.wave * 0.6);
   const boss = G.wave % 10 === 0;
-  G.spawnQueue = [];
-  for (let i = 0; i < count; i++) {
-    G.spawnQueue.push({ boss: false });
-  }
+  const interval = waveInterval();
+  const rawCount = 8 + Math.floor(G.wave * 0.6);
+  // what the old trickle actually delivered in one wave's time
+  const delivered = Math.min(rawCount, Math.floor(interval / WAVE_SPAWN_GAP_OLD) + 1);
+  let pack = Math.min(rawCount, PACK_CAP);
+  let hpMult = delivered / pack, bountyMult = delivered / pack, speedMult = 1, affix = null, size = 1;
+  const theme = rollWaveTheme(boss);
+  if (theme === "swarm") { const p2 = Math.min(PACK_CAP * 2, pack * 2); hpMult *= pack / p2; bountyMult *= pack / p2; pack = p2; size = 0.85; }
+  else if (theme === "elite") { const p2 = Math.max(3, Math.round(pack / 3)); hpMult *= pack / p2; bountyMult *= pack / p2; pack = p2; size = 4.5; } // size → drawn radius 0.27 vs 0.2
+  else if (theme === "armored") affix = "armored";
+  else if (theme === "runed") affix = "runed";
+  else if (theme === "runners") { speedMult = 1.6; hpMult *= 0.75; }
+  // append, never replace: a pack always arrives whole (a manual Skip just stacks the next one)
+  for (let i = 0; i < pack; i++) G.spawnQueue.push({ boss: false, hpMult, bountyMult, speedMult, affix, size });
   if (boss) {
     const key = pickWaveBoss();
     G.spawnQueue.push({ boss: true, wboss: key });
     const def = WAVE_BOSSES[key];
-    if (def.escorts) for (let i = 0; i < def.escorts; i++) G.spawnQueue.push({ boss: false });
+    if (def.escorts) for (let i = 0; i < def.escorts; i++) G.spawnQueue.push({ boss: false, hpMult, bountyMult });
   }
+  // the whole pack lands within the first half of the wave's time; the rest is the lull
+  G.spawnGap = Math.min(0.3, (interval * 0.5) / Math.max(1, G.spawnQueue.length));
   G.spawnTimer = 0;
+  G.waveTheme = theme;
+  if (theme && (!waveBanner || now() > waveBanner.until - 600)) {
+    const t = WAVE_THEMES[theme];
+    waveBanner = { text: `${t.icon} Wave ${G.wave}: ${t.name} — ${t.desc}`, color: t.color, until: now() + 2200 };
+  }
 }
-function spawnCreep(boss, wboss) {
+// opts (from a wave's queue entry, v7.5): hpMult/bountyMult/speedMult shape the pack, affix forces
+// a themed-wave affix, size scales the drawn body. Callers without opts get a plain creep.
+function spawnCreep(boss, wboss, opts) {
+  const o = opts || {};
   const def = wboss ? WAVE_BOSSES[wboss] : null;
-  const hp = creepHp(G.wave) * (def ? def.hpMult : boss ? 12 : 1);
+  const hp = creepHp(G.wave) * (def ? def.hpMult : boss ? 12 : 1) * (o.hpMult || 1);
   const start = pathPointAt(activeMap(), 0);
   const cr = {
     x: start.x, y: start.y, dist: 0,
     hp, maxHp: hp,
-    speed: creepSpeed(G.wave) * (def ? def.speedMult : boss ? 0.6 : 1),
-    bounty: creepBounty(G.wave) * (def ? def.bountyMult : boss ? 10 : 1),
+    speed: creepSpeed(G.wave) * (def ? def.speedMult : boss ? 0.6 : 1) * (o.speedMult || 1),
+    bounty: creepBounty(G.wave) * (def ? def.bountyMult : boss ? 10 : 1) * (o.bountyMult || 1),
     slowT: 0, slowAmt: 0, dots: [],
     boss,
     wobble: Math.random() * Math.PI * 2,
   };
+  if (o.size && o.size !== 1) cr.size = o.size;
   if (wboss) {
     cr.wboss = wboss;
     toast(def.icon + " " + def.name + " approaches!", def.color);
   } else if (!boss) {
-    rollAffix(cr);
+    if (o.affix) cr.affix = o.affix; else rollAffix(cr);
   }
   creeps.push(cr);
 }
@@ -3086,8 +3141,8 @@ function tickBody(dt) {
     G.spawnTimer -= dt;
     if (G.spawnTimer <= 0) {
       const c = G.spawnQueue.shift();
-      spawnCreep(c.boss, c.wboss);
-      G.spawnTimer = 0.55;
+      spawnCreep(c.boss, c.wboss, c);
+      G.spawnTimer = G.spawnGap || WAVE_SPAWN_GAP_OLD; // packs (v7.5): set per wave in startWave()
     }
   }
   if (G.waveTimer >= waveInterval()) advanceWave();
@@ -4062,6 +4117,17 @@ function draw() {
     ctx.globalAlpha = 1; ctx.lineWidth = 1;
   }
 
+  // themed-wave banner (v7.5): real-time fade so it stays readable at any game speed
+  if (waveBanner && now() < waveBanner.until) {
+    const left = waveBanner.until - now(), a = Math.min(1, left / 400, (2200 - left) / 200);
+    ctx.save(); ctx.globalAlpha = Math.max(0, a);
+    ctx.font = "bold " + huiPx(15) + "px system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const bx = OX + (COLS * CELL) / 2, by = OY + CELL * 0.55, tw = ctx.measureText(waveBanner.text).width;
+    ctx.fillStyle = "#0b0f16d0"; ctx.fillRect(bx - tw / 2 - 14, by - 15, tw + 28, 30);
+    ctx.strokeStyle = waveBanner.color; ctx.lineWidth = 2; ctx.strokeRect(bx - tw / 2 - 14, by - 15, tw + 28, 30);
+    ctx.fillStyle = "#fff"; ctx.fillText(waveBanner.text, bx, by);
+    ctx.restore();
+  }
   if (DEBUG_PATH) drawPathDebug(map);
 }
 
@@ -4488,9 +4554,9 @@ function importSave() {
 // ---------- Title-screen tutorial: the basics, for a first-time player ----------
 const TUTORIAL_STEPS = [
   { icon: "🎯", title: "Goal", text: "Creeps walk the path from SPAWN to BASE. Kill them with towers before they reach the end — each leak costs a life, and more later on (+1 per 25 waves). If the base falls you drop back to 80% of your wave." },
-  { icon: "🏗️", title: "Build", text: "Pick a tower, then click an open (non-path) tile. Click a built tower to upgrade it, change its target priority, move it, or sell it." },
+  { icon: "🏗️", title: "Build", text: "Pick a tower, then click an open (non-path) tile. Click a built tower to upgrade it, change its target priority, move it, or sell it. Your board holds a limited number of towers — 16 to start, +2 for each hero tier and each level of the Expanded Grounds upgrade — so choose what goes where." },
   { icon: "🎲", title: "Mix your towers", text: "A spread of tower types (fast single-target, splash, slow) goes much further than stacking one kind — each type's upgrades get expensive fast, so more types beats more copies." },
-  { icon: "🛡️", title: "Physical & Magic", text: "Every tower deals Physical or Magic damage (shown in its tooltip). From wave 12, some creeps are Armored (resist Physical) or Runed (resist Magic) — they take far less from the matching type, so a board with both types handles them best." },
+  { icon: "🛡️", title: "Physical & Magic", text: "Every tower deals Physical or Magic damage (shown in its tooltip). From wave 12, some creeps are Armored (resist Physical) or Runed (resist Magic) — they take far less from the matching type, so a board with both types handles them best. Some waves are themed — Swarm, Elite Pack, Armored Host, Runed Host, Runners — and a banner tells you which is coming." },
   { icon: "👊", title: "Hero", text: "Tap a creep for a bonus strike. Upgrade your hero with Gold, then ascend into a class (Warrior/Mage/Archer and beyond) to unlock its unique tower and traits." },
   { icon: "⚔️", title: "Send units", text: "Spend gold in the Economy panel to permanently raise your passive income — it doesn't pay out directly, but it compounds the longer you play." },
   { icon: "💰", title: "Currency chain", text: "Gold funds everything early. Rebuild → Essence, Transcend → Aether, Ascend Beyond → Astral — each wipes your current run but banks a permanent bonus that makes the next one stronger." },
@@ -5536,7 +5602,7 @@ function refreshSide() {
     // ----- build list: one tier-grouped icon grid. Tier 1 = base towers (always
     // unlocked); Tiers 2-5 = class towers, locked (🔒 + hero-class icon) or unlocked
     // (tower icon, clickable) — cost/description live in the hover tooltip now. -----
-    title.textContent = "Build Towers";
+    title.textContent = `Build Towers · ${towerCount()}/${towerLimit()}`;
     const tierLabel = (n) => {
       const l = document.createElement("div");
       l.className = "tier-label";

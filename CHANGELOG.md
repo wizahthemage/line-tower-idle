@@ -5,6 +5,24 @@ preserved below exactly as it was written in ROADMAP.md (running notes, newest a
 
 <!-- NEW-ENTRIES -->
 
+## v7.5 — 2026-12-13
+
+From the enjoyment review: waves as real events, and board decisions that matter.
+
+**Waves arrive as packs.** Previously each wave queued 8 + 0.6×wave creeps but spawned only one every 0.55 s, and the next wave (every ~6 s past wave 50) threw away whatever hadn't spawned yet. So only ~11 creeps per wave ever appeared, as a steady trickle. Now each wave arrives **in full as one pack** (at most 12 creeps), spawned within the first half of the wave's time, followed by a lull. Total HP and gold per wave are matched to what actually spawned before, so the pacing holds; only the shape changes. Mid-game waves become fewer, tougher creeps. A manual Skip stacks the next pack instead of discarding the current one.
+
+**Themed waves.** From wave 15, about a third of non-boss waves roll a theme, announced with a banner over the board (timed in real seconds, so it's readable at any speed). Each theme keeps the same total HP and gold:
+- **Swarm** — twice as many, half as tough (tests splash)
+- **Elite Pack** — a third as many, three times as tough, drawn larger (tests single-target)
+- **Armored Host / Runed Host** — every creep resists Physical / Magic (tests your damage-type mix)
+- **Runners** — 60% faster, 25% less HP (tests slows and range)
+
+**Tower limit.** Auto-Fill used to copy your last tower into every empty tile (128 towers on a full board), so choice and placement barely mattered. The board now holds **16 towers, +2 per hero tier above 1 (24 at Tier 5), +2 per level of the new Expanded Grounds Essence upgrade** (up to 10 levels). Auto-Fill stops at the limit, the Build panel header shows `towers/limit`, and boards already over it keep their towers. How to Play is updated.
+
+**Pacing (simulated, minutes to hero Tier 5):** Straight 39–53 across classes and seeds (was ~45), Winding 34–37 (was 36–38), Loop **36 for all three classes** (was 37 / 67 / 73, so the Loop gap for Warrior and Mage is gone). Checking in every 1 min: 56; every 5 min: 70 (was 80); Hard: 43. Themed waves add real run-to-run variety: different seeds now give different results.
+
+Full 11-bot regression: 0 findings.
+
 ## v7.4 — 2026-12-13
 
 From the "is it enjoyable?" review: the two highest-value fixes.
