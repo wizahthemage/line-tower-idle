@@ -3024,7 +3024,13 @@ function onDefeat() {
   // knock the wave back a bit as a soft penalty, clear the field
   creeps = []; floats = []; bags = []; entities = [];
   G.spawnQueue = [];
-  G.wave = Math.max(1, G.wave - 3);
+  // v7.3: proportional setback. Waves arrive on a timer (every ~6s past wave 50) whether or not
+  // you're holding, and the old flat −3 (≈18s) plus a free life refill meant a board that was
+  // falling over and over still climbed — simulated play reached wave 100k+ in ~90 minutes and
+  // flooded prestige currency. Losing 20% of the wave turns "overrun" into a wall you sit at
+  // instead of a ladder. Remembered for offline progress (applyOffline) too.
+  G.lastFallWave = Math.max(G.lastFallWave || 0, G.wave);
+  G.wave = Math.max(1, Math.min(G.wave - 3, Math.floor(G.wave * FALL_SETBACK)));
   if (G.autoPauseOnFail) {
     setPaused(true); // auto-pause so the player can regroup, not lose while away
     toast("Base overrun! Paused — lives restored, wave set back.", "#f85149");
@@ -3568,7 +3574,10 @@ function applyOffline() {
   if (dt < 30) return;
   const capped = Math.min(dt, 60 * 60 * 8); // 8h cap
   const earned = G.income * incomeMult() * capped * 0.5; // 50% efficiency offline
-  const wavesPassed = estimateOfflineWaves(capped);
+  // offline advances the wave timer with no combat, so it can't know whether the board would
+  // hold. v7.3: never carry you past the wave where your base last fell this run (if it has)
+  let wavesPassed = estimateOfflineWaves(capped);
+  if (G.lastFallWave) wavesPassed = Math.max(0, Math.min(wavesPassed, G.lastFallWave - G.wave));
   if (wavesPassed > 0) {
     G.wave += wavesPassed;
     if (G.stats && G.wave > G.stats.bestWave) G.stats.bestWave = G.wave;
@@ -4079,9 +4088,11 @@ let gameSpeed = 1; // 1× / 2× / 3× fast-forward (runtime only)
 function speedGoldMult() { return 1 + (gameSpeed - 1) * 0.25; }
 // highest speed the player has unlocked: 3× baseline, then +1× every 100 waves
 // (4× at 100, 5× at 200, 6× at 300, …). Gold bonus is +25% per step, uncapped.
+const FALL_SETBACK = 0.8;   // a base fall (non-hardcore) drops you to 80% of the current wave
+const MAX_SPEED_CAP = 20;   // v7.3: uncapped speed fed the lose-forward runaway (wave 76k = 769×) and the 45k-wave lag
 function maxSpeed() {
   const peak = Math.max(G.peakWave || 1, G.wave || 1); // max() self-heals older saves
-  return 3 + Math.floor(peak / 100);
+  return Math.min(MAX_SPEED_CAP, 3 + Math.floor(peak / 100));
 }
 // Ticks queued but not yet run this frame carry over into future frames instead of always
 // running the full `gameSpeed` ticks no matter how long they take. At high unlocked speeds

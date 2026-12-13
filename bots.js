@@ -616,6 +616,6 @@
     return results;
   }
 
-  window.LTI_BOTS = { BOTS, runBot, runBotSuite, runPacing, runPacingQueue, pacing, checkInvariants, checkSaveLoadRoundTrip, checkFiniteDisplays };
+  window.LTI_BOTS = { BOTS, runBot, runBotSuite, runPacing, runPacingQueue, pacing, startPacing, stepPacing, pacingSummary, withSim, checkInvariants, checkSaveLoadRoundTrip, checkFiniteDisplays };
   console.log('[bots] loaded. Try: LTI_BOTS.runBot("rusher", {steps: 2000}) or LTI_BOTS.runBotSuite()');
 })();
