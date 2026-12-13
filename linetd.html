@@ -548,7 +548,7 @@ function mapSaveKey(id) { return SAVE_KEY + "_" + id; }
 // (each map shows its own Easy/Normal/Hard + Hardcore badge on the title screen).
 const ACCOUNT_FIELDS = [
   "soundEnabled", "autoPauseOnFail", "showGoldPops", "heroEnabled",
-  "colorblindMode", "uiScale", "theme", "hideAttackEffects", "showGrid", "heroGender",
+  "colorblindMode", "uiScale", "theme", "hideAttackEffects", "showGrid", "heroGender", "musicLevel",
 ];
 
 // ---------- helpers ----------
@@ -632,6 +632,99 @@ const PRESTIGE_CHORDS = [
 ];
 function sfxPrestige(tier) {
   playChord(PRESTIGE_CHORDS[Math.min(Math.max(tier, 1), 3) - 1], 0.3, { type: "triangle", volume: 0.1 }, 80);
+}
+
+// ---------- background music (generative, synthesized — still no audio files) ----------
+// A slow ambient loop built live from oscillators: a soft pad chord every two bars, a sine bass
+// under it, and sparse bell notes picked from the scale, all through a shared reverb. Each map
+// has its own mood (key, mode, tempo, brightness); the title screen uses Straight's. Being
+// generative, it never repeats exactly, which matters in a game left running for hours. It fades
+// out while the tab is hidden and only starts after the first click/keypress (browser rule).
+const MUSIC_LEVELS = [0, 0.4, 0.8, 1.4]; // Medium peaks around -19 dBFS (measured), alongside the SFX (-26 to -18 dBFS)
+const MUSIC_LEVEL_NAMES = ["Off", "Low", "Medium", "High"];
+const MUSIC_MOODS = {
+  // root = MIDI note, mode = scale steps, prog = chord roots as scale degrees (one per 2 bars)
+  straight: { root: 50, mode: [0, 2, 3, 5, 7, 9, 10], prog: [0, 3, 5, 4], bpm: 70, cutoff: 1300, bells: 0.2, pad: "sawtooth" },  // D dorian: calm, hopeful
+  loop:     { root: 45, mode: [0, 1, 3, 5, 7, 8, 10], prog: [0, 5, 6, 0], bpm: 62, cutoff: 750, bells: 0.12, pad: "sawtooth" },  // A phrygian: lava, ominous
+  winding:  { root: 52, mode: [0, 2, 4, 6, 7, 9, 11], prog: [0, 1, 5, 4], bpm: 58, cutoff: 1700, bells: 0.28, pad: "triangle" }, // E lydian: underwater, floaty
+};
+const music = { bus: null, dry: null, verb: null, nextBeat: 0, eighth: 0, chord: 0, mood: MUSIC_MOODS.straight, lastLevel: 1 };
+const midiHz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+function moodNote(mood, degree, octave) {
+  const n = mood.mode.length, o = Math.floor(degree / n), d = ((degree % n) + n) % n;
+  return mood.root + mood.mode[d] + 12 * (o + (octave || 0));
+}
+function ensureMusicGraph(ctx) {
+  if (music.bus) return;
+  music.bus = ctx.createGain(); music.bus.gain.value = 0; music.bus.connect(ctx.destination);
+  music.dry = ctx.createGain(); music.dry.gain.value = 0.7; music.dry.connect(music.bus);
+  // reverb: 2.6s of decaying stereo noise as the impulse response — a convincing hall, no samples
+  const len = Math.floor(ctx.sampleRate * 2.6), ir = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3); }
+  music.verb = ctx.createConvolver(); music.verb.buffer = ir;
+  const wet = ctx.createGain(); wet.gain.value = 0.55; music.verb.connect(wet); wet.connect(music.bus);
+}
+// one note: oscillator(s) -> optional lowpass -> envelope -> dry + reverb send
+function musicNote(ctx, t, freq, dur, o) {
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0, t);
+  env.gain.linearRampToValueAtTime(o.vol, t + o.attack);
+  env.gain.setValueAtTime(o.vol, t + Math.max(o.attack, dur - o.release));
+  env.gain.linearRampToValueAtTime(0, t + dur);
+  let into = env;
+  if (o.cutoff) { const f = ctx.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = o.cutoff; f.Q.value = 0.4; f.connect(env); into = f; }
+  for (const det of o.detune || [0]) {
+    const osc = ctx.createOscillator(); osc.type = o.type; osc.frequency.value = freq; osc.detune.value = det;
+    osc.connect(into); osc.start(t); osc.stop(t + dur + 0.05);
+  }
+  env.connect(music.dry);
+  if (o.wet) { const send = ctx.createGain(); send.gain.value = o.wet; env.connect(send); send.connect(music.verb); }
+}
+function scheduleMusicEighth(ctx, t) {
+  if (music.eighth % 16 === 0) {
+    // chord boundary (every 2 bars): the only place the mood may switch, so map changes land musically
+    const id = titleScreenActive ? "straight" : (MUSIC_MOODS[G.mapId] ? G.mapId : "straight");
+    if (MUSIC_MOODS[id] !== music.mood) { music.mood = MUSIC_MOODS[id]; music.chord = 0; }
+    const m = music.mood, deg = m.prog[music.chord++ % m.prog.length];
+    const span = 16 * (60 / m.bpm / 2) + 1.6; // overlap into the next chord so pads crossfade
+    for (const step of [0, 2, 4]) {
+      musicNote(ctx, t, midiHz(moodNote(m, deg + step, 1)), span, { type: m.pad, vol: 0.03, attack: 1.8, release: 2.2, cutoff: m.cutoff, detune: [-7, 7], wet: 0.6 });
+    }
+    musicNote(ctx, t, midiHz(moodNote(m, deg, -1)), span, { type: "sine", vol: 0.07, attack: 1.2, release: 2.0, wet: 0.2 });
+  }
+  // sparse bells on the off-chance, never twice in a row, drawn from the current chord + a passing tone
+  if (music.eighth % 2 === 0 || Math.random() < 0.3) {
+    if (Math.random() < music.mood.bells && !music.bellLast) {
+      const m = music.mood, deg = m.prog[(music.chord - 1 + m.prog.length) % m.prog.length];
+      const pick = [0, 2, 4, 5, 7][Math.floor(Math.random() * 5)];
+      musicNote(ctx, t, midiHz(moodNote(m, deg + pick, 2)), 2.4, { type: "triangle", vol: 0.04, attack: 0.006, release: 2.39, wet: 0.85 });
+      music.bellLast = true;
+    } else music.bellLast = false;
+  }
+  music.eighth++;
+  return 60 / music.mood.bpm / 2; // after any mood switch above, so a new map's tempo applies at once
+}
+// runs every 120ms; schedules ~0.6s ahead on the audio clock so timing stays tight even if a
+// frame hitches. Costs nothing until the AudioContext exists (first user gesture).
+function musicTick() {
+  const ctx = audioCtx;
+  if (!ctx || ctx.state !== "running") { music.nextBeat = 0; return; }
+  ensureMusicGraph(ctx);
+  const level = MUSIC_LEVELS[G.musicLevel | 0] || 0;
+  music.bus.gain.setTargetAtTime(document.hidden ? 0 : level, ctx.currentTime, 0.8);
+  if (!level || document.hidden) { music.nextBeat = 0; return; } // nothing audible: schedule nothing
+  if (!music.nextBeat || music.nextBeat < ctx.currentTime) { music.nextBeat = ctx.currentTime + 0.15; music.eighth = 0; }
+  while (music.nextBeat < ctx.currentTime + 0.6) music.nextBeat += scheduleMusicEighth(ctx, music.nextBeat);
+}
+setInterval(musicTick, 120);
+function setMusicLevel(i) {
+  if (i > 0) music.lastLevel = i;
+  G.musicLevel = i;
+  unlockAudio(); // in case this click is the first gesture — music can start right away
+}
+function toggleMusic() {
+  setMusicLevel(G.musicLevel > 0 ? 0 : music.lastLevel || 1);
+  toast("🎵 Music: " + MUSIC_LEVEL_NAMES[G.musicLevel], "#8b98a9");
 }
 
 // ---------- grid / lane geometry ----------
@@ -1407,6 +1500,7 @@ function freshState() {
     showGrid: true, // draws thin lines at every tile boundary, on top of flat tiles or board art (toggleable)
     heroEnabled: true,  // hero fights & can be tapped; off = pure turrets-only play
     soundEnabled: true, // synthesized SFX on/off (toggleable)
+    musicLevel: 1,      // background music volume: index into MUSIC_LEVELS (0 = off, 1 = low, 2 = medium, 3 = high)
     theme: "obsidian",   // one of THEME_PRESETS — recolors chrome (bg/panel/line/text) + the primary accent
     colorblindMode: false, // remaps red/green-reliant colors (HP bar, DoT rings, +/- text) to a blue/orange-safe palette
     heroGender: "male", // "male" | "female" — selects HERO_SPRITE_IMAGES vs HERO_SPRITE_IMAGES_FEMALE for the board hero token
@@ -2229,7 +2323,7 @@ function finishMove(c, r) {
 function keepMeta() { return { essence: G.essence || 0, essenceEarned: G.essenceEarned || 0, aether: G.aether || 0, aetherEarned: G.aetherEarned || 0, astral: G.astral || 0, astralEarned: G.astralEarned || 0, stats: G.stats, achieved: G.achieved, difficulty: G.difficulty, hardcore: G.hardcore, towersUnlocked: G.towersUnlocked, reachedT4: G.reachedT4, reachedT5: G.reachedT5,
   // option toggles persist across resets too
   autoPauseOnFail: G.autoPauseOnFail, showGoldPops: G.showGoldPops, heroEnabled: G.heroEnabled, soundEnabled: G.soundEnabled,
-  theme: G.theme, colorblindMode: G.colorblindMode, uiScale: G.uiScale, mapId: G.mapId, showGrid: G.showGrid, heroGender: G.heroGender,
+  theme: G.theme, colorblindMode: G.colorblindMode, uiScale: G.uiScale, mapId: G.mapId, showGrid: G.showGrid, heroGender: G.heroGender, musicLevel: G.musicLevel,
   // Shop levels, automation unlocks/toggles & artifacts are permanent, never wiped by any reset
   shopLevels: G.shopLevels, automationsUnlocked: G.automationsUnlocked, automationsOn: G.automationsOn,
   autoRebuildThreshold: G.autoRebuildThreshold || 0, artifacts: G.artifacts,
@@ -2241,6 +2335,7 @@ function restoreMeta(m) { G.essence = m.essence; G.essenceEarned = m.essenceEarn
   G.autoPauseOnFail = m.autoPauseOnFail; G.showGoldPops = m.showGoldPops; G.heroEnabled = m.heroEnabled; G.soundEnabled = m.soundEnabled === undefined ? true : m.soundEnabled;
   G.theme = m.theme || "obsidian"; G.colorblindMode = !!m.colorblindMode; G.uiScale = m.uiScale || 1; G.mapId = m.mapId || "straight";
   G.heroGender = m.heroGender || "male";
+  G.musicLevel = m.musicLevel === undefined ? 1 : m.musicLevel;
   G.showGrid = m.showGrid === undefined ? true : m.showGrid;
   if (m.shopLevels) G.shopLevels = m.shopLevels;
   if (m.automationsUnlocked) G.automationsUnlocked = m.automationsUnlocked;
@@ -2280,7 +2375,7 @@ function doTranscend() {
   const stats = G.stats, achieved = G.achieved, unlocked = G.towersUnlocked, t4 = G.reachedT4, t5 = G.reachedT5, arts = G.artifacts, artLvls = G.artifactLevels; // survive transcend
   const shopLv2 = G.shopLevels, autoUn = G.automationsUnlocked, autoOn2 = G.automationsOn, autoThresh = G.autoRebuildThreshold; // shop/automation survive transcend too
   const emberK = G.ember || 0, arcaneK = G.arcane || 0, verdantK = G.verdant || 0, constK = G.constellation; // rift shards & constellation survive too
-  const soundOn = G.soundEnabled, themePrefs = { theme: G.theme, colorblindMode: G.colorblindMode, uiScale: G.uiScale, mapId: G.mapId, difficulty: G.difficulty, hardcore: G.hardcore, showGrid: G.showGrid, autoPauseOnFail: G.autoPauseOnFail, showGoldPops: G.showGoldPops, heroEnabled: G.heroEnabled, hideAttackEffects: G.hideAttackEffects, heroGender: G.heroGender };
+  const soundOn = G.soundEnabled, themePrefs = { theme: G.theme, colorblindMode: G.colorblindMode, uiScale: G.uiScale, mapId: G.mapId, difficulty: G.difficulty, hardcore: G.hardcore, showGrid: G.showGrid, autoPauseOnFail: G.autoPauseOnFail, showGoldPops: G.showGoldPops, heroEnabled: G.heroEnabled, hideAttackEffects: G.hideAttackEffects, heroGender: G.heroGender, musicLevel: G.musicLevel };
   G = freshState();
   G.soundEnabled = soundOn;
   Object.assign(G, themePrefs);
@@ -2320,7 +2415,7 @@ function doAscendBeyond() {
   const stats = G.stats, achieved = G.achieved, unlocked = G.towersUnlocked, t4 = G.reachedT4, t5 = G.reachedT5, arts = G.artifacts, artLvls = G.artifactLevels; // survive
   const shopLv2 = G.shopLevels, autoUn = G.automationsUnlocked, autoOn2 = G.automationsOn, autoThresh = G.autoRebuildThreshold; // shop/automation survive too
   const emberK = G.ember || 0, arcaneK = G.arcane || 0, verdantK = G.verdant || 0, constK = G.constellation; // rift shards & constellation survive too
-  const soundOn = G.soundEnabled, themePrefs = { theme: G.theme, colorblindMode: G.colorblindMode, uiScale: G.uiScale, mapId: G.mapId, difficulty: G.difficulty, hardcore: G.hardcore, showGrid: G.showGrid, autoPauseOnFail: G.autoPauseOnFail, showGoldPops: G.showGoldPops, heroEnabled: G.heroEnabled, hideAttackEffects: G.hideAttackEffects, heroGender: G.heroGender };
+  const soundOn = G.soundEnabled, themePrefs = { theme: G.theme, colorblindMode: G.colorblindMode, uiScale: G.uiScale, mapId: G.mapId, difficulty: G.difficulty, hardcore: G.hardcore, showGrid: G.showGrid, autoPauseOnFail: G.autoPauseOnFail, showGoldPops: G.showGoldPops, heroEnabled: G.heroEnabled, hideAttackEffects: G.hideAttackEffects, heroGender: G.heroGender, musicLevel: G.musicLevel };
   G = freshState();
   G.soundEnabled = soundOn;
   Object.assign(G, themePrefs);
@@ -3879,6 +3974,17 @@ function openOptions(accountOnly) {
       render(); body.appendChild(b);
     };
     mk("Sound effects", "Synthesized SFX for builds, upgrades, waves, prestige & more.", () => G.soundEnabled, (v) => { G.soundEnabled = v; if (v) { unlockAudio(); sfxUpgrade(); } });
+    // music volume (cycles Off / Low / Medium / High) — separate from sound effects
+    const mub = document.createElement("button"); mub.className = "action";
+    const renderMusic = () => {
+      const on = G.musicLevel > 0;
+      mub.innerHTML = `Music: <b style="color:${on ? "var(--blue)" : "var(--dim)"}">${MUSIC_LEVEL_NAMES[G.musicLevel] || "Off"}</b><span class="sub">Ambient soundtrack, a different mood per map · tap to cycle · M toggles in-game</span>`;
+    };
+    mub.onclick = () => {
+      setMusicLevel((G.musicLevel + 1) % MUSIC_LEVELS.length); renderMusic();
+      if (accountOnly) saveAccountOnly();
+    };
+    renderMusic(); body.appendChild(mub);
     mk("Auto-pause on wave fail", "Stops the game when your base is overrun.", () => G.autoPauseOnFail, (v) => G.autoPauseOnFail = v);
     mk("Gold pop-ups", "Floating +gold text over defeated units.", () => G.showGoldPops, (v) => G.showGoldPops = v);
     mk("Attack effects", "Shot/arc visuals from firing towers. OFF just hides them — combat still works identically.", () => !G.hideAttackEffects, (v) => G.hideAttackEffects = !v);
@@ -4184,6 +4290,7 @@ function openHelp() {
       ["G / B / T", "Send Grunt / Brute / Titan"],
       ["R", "Open Prestige menu"],
       ["J", "Open Rifts menu"],
+      ["M", "Music on / off"],
       ["Click tile", "Build / select tower"],
       ["Click tower", "Upgrade · targeting · sell · move"],
       ["Click creep", "Hero strike (2× damage)"],
@@ -5118,6 +5225,7 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "t" || e.key === "T") { doBuySend("titan"); return; }
   if (e.key === "r" || e.key === "R") { openPrestige(); return; }
   if (e.key === "j" || e.key === "J") { openRifts(); return; }
+  if (e.key === "m" || e.key === "M") { toggleMusic(); return; }
   const idx = "123456789".indexOf(e.key);
   if (idx >= 0 && idx < TOWER_ORDER.length) { movingKey = null; selectedTower = TOWER_ORDER[idx]; selectedCell = null; refreshSide(); }
   if (e.key === "Escape") { movingKey = null; selectedTower = null; selectedCell = null; refreshSide(); }
