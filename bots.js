@@ -449,6 +449,162 @@
     };
   }
 
+  // ---------- pacing simulation (v7.3) ----------
+  // Plays a whole run the way a person roughly would and records the real milestone log
+  // (checkMilestones() from the game), so results read like a playtester's copied log.
+  // "Real" time = game time / the speed the player runs at; a player only acts at check-ins.
+  // Bots act instantly with perfect information, so times are a LOWER BOUND for a human —
+  // the comparisons between variants are the useful part, not the absolute numbers.
+  //   cfg: { map, difficulty, archetype, prestige: "greedy"|"patient", checkEvery (real s),
+  //          speed: "max"|number, towerCap, maxRealSec, dt, seed }
+  const BASE_MIX = ["arrow", "cannon", "frost", "tesla", "venom", "sniper", "harpoon", "siegebreaker", "inferno"];
+  function pacerBuild(arch, cap) {
+    const mine = (t) => archetypeOf(TOWER_TO_CLASS[t]) === arch;
+    const classTowers = Object.keys(TOWER_TO_CLASS).filter((t) => G.towersUnlocked && G.towersUnlocked[t] && mine(t) && TOWER_TYPES[t]);
+    const onBoard = (t) => Object.keys(G.towers).filter((k) => G.towers[k].type === t).length;
+    // a newly unlocked class tower replaces the cheapest base tower once the board is full
+    for (const t of classTowers) {
+      if (onBoard(t) > 0 || G.gold < towerCost(t)) continue;
+      if (Object.keys(G.towers).length >= cap) {
+        const base = Object.keys(G.towers).filter((k) => BASE_MIX.includes(G.towers[k].type));
+        if (!base.length) break;
+        const [c, r] = base[0].split(",").map(Number);
+        sellTowerAt(c, r);
+      }
+      buildOneOf(t);
+    }
+    // otherwise fill up with a spread of base towers (least-built type first)
+    while (Object.keys(G.towers).length < cap) {
+      const t = BASE_MIX.slice().sort((a, b) => onBoard(a) - onBoard(b))[0];
+      if (G.gold < towerCost(t) || !buildOneOf(t)) break;
+    }
+  }
+  // greedy: reset the instant any gain exists (the known-degenerate strategy).
+  // wall:   reset only once the run has stalled — the base fell 3+ times in the last 2 real
+  //         minutes — into the deepest layer whose gain is at least half of what's banked
+  //         there already (how a player actually decides: "I've hit the wall, cash out").
+  // patient: same as wall, but also waits 10 game-minutes into a run (the v5.2 momentum bonus).
+  function pacerPrestige(policy, st, real) {
+    if (policy === "greedy") { tryPrestigeChain(); return; }
+    while (st.falls.length && real - st.falls[0] > 120) st.falls.shift();
+    if (st.falls.length < 3) return;
+    if (policy === "patient" && (G.runElapsed || 0) < 600) return;
+    const worth = (pending, banked) => pending >= Math.max(1, 0.5 * (banked || 0));
+    let did = false;
+    if (worth(pendingAstral(), G.astralEarned)) { doAscendBeyond(); did = true; }
+    else if (worth(pendingAether(), G.aetherEarned)) { doTranscend(); did = true; }
+    else if (worth(pendingEssence(), G.essenceEarned)) { doPrestige(); did = true; }
+    if (did) st.falls = [];
+  }
+  function pacerAct(cfg, st, real) {
+    const arch = cfg.archetype;
+    const saving = savingForAscend(arch);
+    tryAscendLocked(arch);
+    if (!saving) { pacerBuild(arch, cfg.towerCap); maxAllTowers(true); maxUpgradeHero(); }
+    if (G.automationsOn && G.automationsUnlocked) {
+      for (const id of ["autoHero", "autoTowers", "autoFill"]) if (G.automationsUnlocked[id]) G.automationsOn[id] = !saving;
+    }
+    tryUnlockAutomation(["autoRebuild"]); // prestige timing is the thing being tested; keep it manual
+    trySpendShop(ESSENCE_SHOP, "essence");
+    trySpendShop(AETHER_SHOP, "aether");
+    trySpendConstellation(CONST_IDS[arch]);
+    if (typeof riftReady === "function" && riftReady()) triggerRift();
+    // prestige is NOT gated on saving: a T3+ ascend costs essence/aether/astral, which only
+    // prestige produces — gating it deadlocked the first version of this bot
+    pacerPrestige(cfg.prestige, st, real);
+  }
+  // A run advances in short chunks (stepPacing), swapping the simulated game state in and out
+  // of the page's globals around each chunk, so the page stays responsive and long runs can be
+  // polled instead of blocking the tab. runPacingQueue() drives a list of runs in the background.
+  function startPacing(cfg) {
+    cfg = Object.assign({ map: "straight", difficulty: "normal", archetype: "warrior", prestige: "wall",
+      checkEvery: 5, speed: "max", towerCap: 12, maxRealSec: 4 * 3600, dt: 0.2, seed: 1 }, cfg);
+    let a = cfg.seed >>> 0;
+    const rng = () => { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ (a >>> 15), a | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const job = { cfg, rng, real: 0, nextAct: 0, ticks: 0, lastFalls: 0, st: { falls: [] }, cpuMs: 0, done: false,
+      sim: { G: null, creeps: [], shots: [], floats: [], bags: [], entities: [] } };
+    withSim(job, () => {
+      G = freshState(); G.mapId = cfg.map; G.difficulty = cfg.difficulty; G.autoPauseOnFail = false;
+      creeps = []; shots = []; floats = []; bags = []; entities = [];
+      startWave();
+    });
+    return job;
+  }
+  // swap the job's simulated world into the page globals, run fn, swap the real world back
+  function withSim(job, fn) {
+    const real = { G, creeps, shots, floats, bags, entities, title: titleScreenActive, random: Math.random, speed: gameSpeed, saveDisabled };
+    silenceToast();
+    try {
+      saveDisabled = true; // a simulated run must never touch real saves
+      titleScreenActive = false; Math.random = job.rng;
+      if (job.sim.G) ({ G, creeps, shots, floats, bags, entities } = job.sim);
+      fn();
+    } finally {
+      job.sim = { G, creeps, shots, floats, bags, entities };
+      G = real.G; creeps = real.creeps; shots = real.shots; floats = real.floats; bags = real.bags; entities = real.entities;
+      titleScreenActive = real.title; Math.random = real.random; gameSpeed = real.speed; saveDisabled = real.saveDisabled;
+      restoreToast();
+    }
+  }
+  function stepPacing(job, budgetMs) {
+    if (job.done) return true;
+    const t0 = performance.now(), cfg = job.cfg;
+    withSim(job, () => {
+      const finished = () => G.stats.milestones.ascendBeyond && G.stats.milestones.tier5;
+      while (performance.now() - t0 < budgetMs) {
+        if (job.real >= cfg.maxRealSec || finished()) { job.done = true; break; }
+        const speed = cfg.speed === "max" ? maxSpeed() : cfg.speed;
+        gameSpeed = speed; // speedGoldMult() reads it
+        // coarser steps at extreme speeds so a runaway run (see findings in CHANGELOG v7.3) can
+        // still be simulated; at normal speeds (≤10×) this is the configured dt
+        const dt = Math.min(2, cfg.dt * Math.max(1, speed / 10));
+        tick(dt); job.ticks++;
+        job.real += dt / speed;
+        if (G.stats.baseFalls > job.lastFalls) { job.st.falls.push(job.real); job.lastFalls = G.stats.baseFalls; }
+        if (job.real >= job.nextAct) { pacerAct(cfg, job.st, job.real); job.nextAct = job.real + cfg.checkEvery; }
+        G.stats.activeSec = job.real; // the milestone log's "active play" = simulated real time
+        checkMilestones();
+      }
+    });
+    job.cpuMs += performance.now() - t0;
+    return job.done;
+  }
+  function pacingSummary(job) {
+    const g = job.sim.G, ms = {};
+    for (const m of MILESTONES) { const r = g.stats.milestones[m.id]; ms[m.id] = r ? Math.round(r.active / 60) : null; }
+    return { cfg: job.cfg, minutesTo: ms, ranMinutes: Math.round(job.real / 60), finalHero: g.heroClass, peakWave: g.stats.bestWave,
+      rebuilds: g.stats.rebuilds, transcends: g.stats.transcends, ascendsBeyond: g.stats.ascendsBeyond,
+      artifacts: Object.keys(g.artifacts || {}).length, ticks: job.ticks, cpuSec: Math.round(job.cpuMs / 1000), done: job.done };
+  }
+  // blocking convenience for short runs
+  function runPacing(cfg) { const job = startPacing(cfg); while (!stepPacing(job, 1e9)); return pacingSummary(job); }
+  // background driver: runs each config in ~150ms slices; poll LTI_BOTS.pacing for progress
+  const pacing = { queue: [], results: [], current: null, progress: null };
+  // MessageChannel rather than setTimeout: a hidden tab throttles chained timers to as little
+  // as one per minute, which would stall a long run; message events aren't throttled
+  const pacingChan = new MessageChannel();
+  const soon = (fn) => { pacingChan.port1.onmessage = () => fn(); pacingChan.port2.postMessage(0); };
+  function runPacingQueue(cfgs) {
+    pacing.queue.push(...cfgs);
+    if (pacing.current) return pacing;
+    const slice = () => {
+      if (!pacing.current) {
+        const cfg = pacing.queue.shift();
+        if (!cfg) { pacing.progress = null; return; }
+        pacing.current = startPacing(cfg);
+      }
+      const job = pacing.current;
+      let finished;
+      try { finished = stepPacing(job, 150); }
+      catch (e) { pacing.results.push({ cfg: job.cfg, error: String(e && e.stack || e).slice(0, 400) }); pacing.current = null; soon(slice); return; }
+      pacing.progress = { cfg: job.cfg, simMinutes: Math.round(job.real / 60), queued: pacing.queue.length };
+      if (finished) { pacing.results.push(pacingSummary(job)); pacing.current = null; }
+      soon(slice);
+    };
+    soon(slice);
+    return pacing;
+  }
+
   function runBotSuite(names, opts) {
     names = names || Object.keys(BOTS);
     const results = {};
@@ -460,6 +616,6 @@
     return results;
   }
 
-  window.LTI_BOTS = { BOTS, runBot, runBotSuite, checkInvariants, checkSaveLoadRoundTrip, checkFiniteDisplays };
+  window.LTI_BOTS = { BOTS, runBot, runBotSuite, runPacing, runPacingQueue, pacing, checkInvariants, checkSaveLoadRoundTrip, checkFiniteDisplays };
   console.log('[bots] loaded. Try: LTI_BOTS.runBot("rusher", {steps: 2000}) or LTI_BOTS.runBotSuite()');
 })();
