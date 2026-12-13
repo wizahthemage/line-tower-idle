@@ -2147,6 +2147,18 @@ function pathCost(t, i) {
   const p = def.paths[i];
   return Math.max(1, Math.floor(def.cost * p.cm * Math.pow(p.grow, pathLevel(t, i)) * shopTowerCostMult()));
 }
+// v7.3: the board-wide inputs to towerStats() — the Mono-Class/Coexist set bonus and the list of
+// aura towers — are the same for every tower, but were recomputed by scanning the whole board for
+// each tower, every time it fired: O(towers²) per tick. With Auto-Fill covering all 128 tiles that
+// capped the sim at ~700 ticks/s, so 20× speed silently ran slower than shown. tick() computes them
+// once (tickTowerEnv) and clears them after; outside a tick (tooltips, UI) they're computed fresh.
+let tickTowerEnv = null;
+function computeTowerEnv() {
+  const auras = [];
+  for (const k in G.towers) if (TOWER_TYPES[G.towers[k].type].aura) auras.push(G.towers[k]);
+  return { setMult: towerSetBonusMult(), auras };
+}
+function towerEnv() { return tickTowerEnv || computeTowerEnv(); }
 function towerStats(t) {
   const def = TOWER_TYPES[t.type];
   const s = {
@@ -2163,12 +2175,12 @@ function towerStats(t) {
   def.paths[1].apply(s, t.b || 0);
   s.dmg *= dmgMult();
   s.dotDps *= dmgMult();
-  const setMult = towerSetBonusMult();
+  const env = towerEnv();
+  const setMult = env.setMult;
   s.dmg *= setMult;
   s.dotDps *= setMult;
   // nearby aura towers buff damage, DoT damage & fire rate (excludes the aura tower itself)
-  for (const k in G.towers) {
-    const o = G.towers[k];
+  for (const o of env.auras) {
     if (o === t) continue;
     const od = TOWER_TYPES[o.type];
     if (!od.aura) continue;
@@ -3047,6 +3059,10 @@ function onDefeat() {
 
 // ---------- main update ----------
 function tick(dt) {
+  tickTowerEnv = computeTowerEnv(); // see towerEnv(): board-wide tower inputs, once per tick
+  try { tickBody(dt); } finally { tickTowerEnv = null; }
+}
+function tickBody(dt) {
   updateArtifacts(dt);
   G.runElapsed = (G.runElapsed || 0) + dt;
   if (G.stats) G.stats.gameSec = (G.stats.gameSec || 0) + dt; // lifetime simulated time (milestone log)

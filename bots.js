@@ -486,8 +486,13 @@
   // patient: same as wall, but also waits 10 game-minutes into a run (the v5.2 momentum bonus).
   function pacerPrestige(policy, st, real) {
     if (policy === "greedy") { tryPrestigeChain(); return; }
+    // stalled = the base fell 3+ times in the last 2 minutes, OR this run hasn't beaten its best wave
+    // in 10 minutes (with the 80% fall setback, falls spread out and the first signal alone can
+    // miss a wall a player has clearly been stuck at for hours)
     while (st.falls.length && real - st.falls[0] > 120) st.falls.shift();
-    if (st.falls.length < 3) return;
+    if (G.wave > (st.runBest || 0)) { st.runBest = G.wave; st.lastImprove = real; }
+    const stalled = st.falls.length >= 3 || real - (st.lastImprove || 0) >= 600;
+    if (!stalled) return;
     if (policy === "patient" && (G.runElapsed || 0) < 600) return;
     const worth = (pending, banked) => pending >= Math.max(1, 0.5 * (banked || 0));
     // goal: a player working toward Tier 5 only takes the layer that buys their NEXT step —
@@ -502,7 +507,7 @@
     if (allowAstral && worth(pendingAstral(), G.astralEarned)) { doAscendBeyond(); did = true; }
     else if (allowAether && worth(pendingAether(), G.aetherEarned)) { doTranscend(); did = true; }
     else if (worth(pendingEssence(), G.essenceEarned)) { doPrestige(); did = true; }
-    if (did) st.falls = [];
+    if (did) { st.falls = []; st.runBest = 0; st.lastImprove = real; }
   }
   function pacerAct(cfg, st, real) {
     const arch = cfg.archetype;
