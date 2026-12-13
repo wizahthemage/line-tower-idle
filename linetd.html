@@ -3311,7 +3311,7 @@ function draw() {
   // v6.9: was a fully opaque dark navy, which read as a flat stamped-on shape over the painted
   // board art; switched to a light, semi-transparent warm stone tone so the art's own texture
   // shows through underneath and the path blends in rather than fighting the background.
-  ctx.strokeStyle = "#d9c9a680";
+  ctx.strokeStyle = DEBUG_PATH ? "#d9c9a630" : "#d9c9a680"; // fainter in ?debug=path so the art shows
   ctx.lineWidth = CELL * 0.44;
   ctx.lineCap = "round"; ctx.lineJoin = "round";
   ctx.beginPath();
@@ -3651,6 +3651,64 @@ function draw() {
     }
     ctx.globalAlpha = 1; ctx.lineWidth = 1;
   }
+
+  if (DEBUG_PATH) drawPathDebug(map);
+}
+
+// ---------- dev overlay: ?debug=path ----------
+// For lining up a map's waypoints with its painted board art (Loop took three rounds without
+// this). Shows the waypoint centerline, the edges of the path stroke, every waypoint's index and
+// coordinates, tile row/column numbers, and the grid coordinate under the cursor — everything in
+// the same units MAPS.<id>.waypoints uses, so a number read off the screen can be pasted straight in.
+const DEBUG_PATH = /[?&]debug=path\b/.test(location.search);
+function drawPathDebug(map) {
+  const wp = map.waypoints;
+  const trace = (g) => { g.beginPath(); wp.forEach(([x, y], i) => i ? g.lineTo(gx(x), gy(y)) : g.moveTo(gx(x), gy(y))); };
+  // outline of the path stroke's edges, built on a scratch canvas (wide stroke minus a slightly
+  // narrower one) so nothing already drawn on the board gets erased
+  const dpr = window.devicePixelRatio || 1;
+  const off = drawPathDebug.off || (drawPathDebug.off = document.createElement("canvas"));
+  if (off.width !== cv.width || off.height !== cv.height) { off.width = cv.width; off.height = cv.height; }
+  const o = off.getContext("2d");
+  o.setTransform(1, 0, 0, 1, 0, 0); o.clearRect(0, 0, off.width, off.height); o.setTransform(dpr, 0, 0, dpr, 0, 0);
+  o.lineCap = "round"; o.lineJoin = "round"; o.strokeStyle = "#ff3df0";
+  o.lineWidth = CELL * 0.44; trace(o); o.stroke();
+  o.globalCompositeOperation = "destination-out"; o.lineWidth = CELL * 0.44 - 3; trace(o); o.stroke();
+  o.globalCompositeOperation = "source-over";
+  ctx.save();
+  ctx.drawImage(off, 0, 0, off.width / dpr, off.height / dpr);
+  ctx.strokeStyle = "#ff3df0"; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
+  ctx.beginPath(); wp.forEach(([x, y], i) => i ? ctx.lineTo(gx(x), gy(y)) : ctx.moveTo(gx(x), gy(y))); ctx.stroke();
+  ctx.setLineDash([]);
+  // waypoint markers + labels
+  ctx.font = "bold 11px ui-monospace, monospace"; ctx.textBaseline = "bottom";
+  wp.forEach(([x, y], i) => {
+    const px = gx(x), py = gy(y);
+    ctx.fillStyle = "#ff3df0"; ctx.beginPath(); ctx.arc(px, py, 5, 0, 6.283); ctx.fill();
+    const label = `${i}: [${x}, ${y}]`;
+    ctx.textAlign = px > OX + COLS * CELL - 90 ? "right" : "left";
+    // spawn points sit off-board (clamp in); edge-hugging labels go below the point so they don't
+    // collide with the previous waypoint's label on the same row
+    const right = ctx.textAlign === "right";
+    const lx = Math.max(OX + 4, px + (right ? -8 : 8)), ly = right ? py + 20 : py - 6;
+    ctx.lineWidth = 3; ctx.strokeStyle = "#000"; ctx.strokeText(label, lx, ly);
+    ctx.fillStyle = "#fff"; ctx.fillText(label, lx, ly);
+  });
+  // tile numbers along the top and left edges
+  ctx.font = "10px ui-monospace, monospace"; ctx.fillStyle = "#ffffffb0"; ctx.textBaseline = "top";
+  ctx.textAlign = "center"; for (let c = 0; c < COLS; c++) ctx.fillText(c, gx(c) + CELL / 2, OY + 2);
+  ctx.textAlign = "left"; for (let r = 0; r < ROWS; r++) ctx.fillText(r, OX + 3, gy(r) + CELL / 2 - 5);
+  // cursor readout in waypoint units
+  if (mouse.over) {
+    const fx = (mouse.x - OX) / CELL, fy = (mouse.y - OY) / CELL;
+    const text = `x ${fx.toFixed(2)}  y ${fy.toFixed(2)}`;
+    ctx.font = "bold 12px ui-monospace, monospace"; ctx.textAlign = "left"; ctx.textBaseline = "top";
+    const tw = ctx.measureText(text).width;
+    ctx.fillStyle = "#000000c0"; ctx.fillRect(mouse.x + 12, mouse.y + 12, tw + 10, 18);
+    ctx.fillStyle = "#fff"; ctx.fillText(text, mouse.x + 17, mouse.y + 15);
+  }
+  ctx.textBaseline = "alphabetic";
+  ctx.restore();
 }
 
 // ======================================================================
