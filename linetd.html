@@ -1937,6 +1937,12 @@ function shieldRegenPct() { return Math.min(SHIELD_REGEN_PCT_CAP, SHIELD_BASE_RE
 function spellwardChance() { return constLv("arcaneSpellward") * 0.02; } // Mage: negate a leak's damage entirely
 function failsafeVolleyChance() { return constLv("verdantFailsafe") * 0.02; } // Archer: kill the creep before it leaks at all
 // routes leak damage through shield first, only spilling into lives once shield is empty
+// v7.3: lives a leaked creep costs. Creeps spawn one per 0.55s and each wave replaces the unspawned
+// queue, so past wave ~15 the number of creeps that can reach the base is flat (~1.8/s) no matter
+// the wave. With a flat 1 life each, any shield/life regen above that made the base immortal and
+// the wave counter a clock (found by the pacing simulator). Scaling with the wave keeps late leaks
+// dangerous without changing the economy or creep counts. Unchanged before wave 25.
+function leakDamage(cr) { return (cr.boss ? 5 : 1) * (1 + Math.floor((G.wave || 1) / 25)); }
 function dealLeakDamage(amount) {
   if (Math.random() < spellwardChance()) {
     floats.push({ x: heroPos().x, y: heroPos().y - 0.6, vy: 1.0, life: 1.0, max: 1.0, text: "🛡️ Warded!", color: "#a371f7" });
@@ -2852,7 +2858,7 @@ function updateCombat(dt) {
       cr.hp = 0; cr.leaked = true;
       // Archer "Failsafe Volley": a chance the creep is sniped before it ever leaks at all —
       // no damage applied, no dealLeakDamage() call, it just never happened.
-      if (Math.random() >= failsafeVolleyChance()) dealLeakDamage(cr.boss ? 5 : 1);
+      if (Math.random() >= failsafeVolleyChance()) dealLeakDamage(leakDamage(cr));
     }
   }
   // collect dead
@@ -4445,7 +4451,7 @@ function importSave() {
 }
 // ---------- Title-screen tutorial: the basics, for a first-time player ----------
 const TUTORIAL_STEPS = [
-  { icon: "🎯", title: "Goal", text: "Creeps walk the path from SPAWN to BASE. Kill them with towers before they reach the end — each leak costs a life." },
+  { icon: "🎯", title: "Goal", text: "Creeps walk the path from SPAWN to BASE. Kill them with towers before they reach the end — each leak costs a life, and more later on (+1 per 25 waves). If the base falls you drop back to 80% of your wave." },
   { icon: "🏗️", title: "Build", text: "Pick a tower, then click an open (non-path) tile. Click a built tower to upgrade it, change its target priority, move it, or sell it." },
   { icon: "🎲", title: "Mix your towers", text: "A spread of tower types (fast single-target, splash, slow) goes much further than stacking one kind — each type's upgrades get expensive fast, so more types beats more copies." },
   { icon: "🛡️", title: "Physical & Magic", text: "Every tower deals Physical or Magic damage (shown in its tooltip). From wave 12, some creeps are Armored (resist Physical) or Runed (resist Magic) — they take far less from the matching type, so a board with both types handles them best." },

@@ -490,9 +490,17 @@
     if (st.falls.length < 3) return;
     if (policy === "patient" && (G.runElapsed || 0) < 600) return;
     const worth = (pending, banked) => pending >= Math.max(1, 0.5 * (banked || 0));
+    // goal: a player working toward Tier 5 only takes the layer that buys their NEXT step —
+    // Aether pays for Tier 4, so Transcend once the hero is Tier 3; Astral pays for Tier 5, so
+    // Ascend Beyond once Tier 4 has been reached. (wall/patient take any layer that's "worth it",
+    // which wiped the aether for Tier 4 every ~15 minutes and never got past Tier 3.)
+    const tier = (CLASS_TREE[G.heroClass] && CLASS_TREE[G.heroClass].tier) || 1;
+    const allowAstral = policy !== "goal" || tier >= 4; // current tier, not "ever reached": an early
+    // reset after a first T4 wiped the essence being saved for the next T3 and stalled for hours
+    const allowAether = policy !== "goal" || tier >= 3;
     let did = false;
-    if (worth(pendingAstral(), G.astralEarned)) { doAscendBeyond(); did = true; }
-    else if (worth(pendingAether(), G.aetherEarned)) { doTranscend(); did = true; }
+    if (allowAstral && worth(pendingAstral(), G.astralEarned)) { doAscendBeyond(); did = true; }
+    else if (allowAether && worth(pendingAether(), G.aetherEarned)) { doTranscend(); did = true; }
     else if (worth(pendingEssence(), G.essenceEarned)) { doPrestige(); did = true; }
     if (did) st.falls = [];
   }
@@ -504,10 +512,14 @@
     if (G.automationsOn && G.automationsUnlocked) {
       for (const id of ["autoHero", "autoTowers", "autoFill"]) if (G.automationsUnlocked[id]) G.automationsOn[id] = !saving;
     }
-    tryUnlockAutomation(["autoRebuild"]); // prestige timing is the thing being tested; keep it manual
-    trySpendShop(ESSENCE_SHOP, "essence");
-    trySpendShop(AETHER_SHOP, "aether");
-    trySpendConstellation(CONST_IDS[arch]);
+    // while saving for an ascend, don't spend the currencies it costs on the shop or automations —
+    // spending every essence on the shop each check-in starved the T3 ascend for hours
+    if (!saving) {
+      tryUnlockAutomation(["autoRebuild"]); // prestige timing is the thing being tested; keep it manual
+      trySpendShop(ESSENCE_SHOP, "essence");
+      trySpendShop(AETHER_SHOP, "aether");
+      trySpendConstellation(CONST_IDS[arch]);
+    }
     if (typeof riftReady === "function" && riftReady()) triggerRift();
     // prestige is NOT gated on saving: a T3+ ascend costs essence/aether/astral, which only
     // prestige produces — gating it deadlocked the first version of this bot
