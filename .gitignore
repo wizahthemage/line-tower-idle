@@ -1,0 +1,14 @@
+# browser-side tool output (tools/compress-art.html etc.) — regenerated, never source
+tools/out/
+# editor / OS noise
+.vs/
+.vscode/
+Thumbs.db
+desktop.ini
+*.tmp
+# Source art masters (~270 MB of raw DALL-E PNGs). Kept out of git on purpose: they're
+# OneDrive-backed already, never edited in place, and every shipped image is embedded in
+# linetd.html — so the repo alone can always rebuild the game.
+Assets/
+# per-machine Claude Code permissions
+.claude/settings.local.json
