@@ -5,6 +5,35 @@ preserved below exactly as it was written in ROADMAP.md (running notes, newest a
 
 <!-- NEW-ENTRIES -->
 
+## v7.2 — 2026-12-13
+
+**Every artifact now has its own always-on effect.** Before this, each artifact's bonus roll only boosted the hero's own attack for that one class's trait, so at most one artifact's bonus was ever doing anything. Now every artifact you've found works whatever class you're playing, and its strength scales with the same bonus roll and level as before. The +damage roll is unchanged.
+
+| Artifact | Effect |
+|---|---|
+| Aegis of the Faithful | **Sanctuary**: extra max shield; kills can restore 1 shield (at most once a second) |
+| Zealot's Warhammer | **Smite**: a boss's first hit takes a slice of its max HP; bosses take more damage |
+| Banner of Conquest | **Rally**: every 20 kills, towers attack faster for 5 s |
+| Bloodletter's Fang | **Contagion**: a bleed jumps to the 2 nearest creeps when its host dies |
+| Meteor Shard | **Meteor**: every 15 s, Magic damage + burn on the densest group |
+| Storm-Bound Coil | **Overcharge**: tower hits can arc to 2 nearby creeps |
+| Bone Reliquary | **Raise Dead**: cursed or plagued kills can rise as skeleton allies |
+| Pact Sigil | **Pact**: cursed creeps take more damage from everything |
+| Deadeye Lens | **Headshot**: global tower crit; crits finish off weak non-boss creeps |
+| Alpha's Collar | **Hunt**: a wolf companion patrols; creeps it bites take more tower damage |
+| Detonator Core | **Minefield**: every 8th kill leaves a mine |
+| Frostbound Talisman | **Shatter**: slowed creeps ignore Armored/Runed and take more damage |
+
+The two duplicate pairs (two minion artifacts, two trap artifacts) are now distinct. The Artifacts screen shows each effect with live numbers, and locked artifacts preview theirs.
+
+**Balance (seeded six-tower probe, no hero):** all 12 at mid rolls are worth **+8 to +10 waves**, up from +4 under the old system; each one alone is worth 0–1 wave. Two problems were found and fixed in testing:
+- Contagion compounded through dense waves: it passed the *sum* of bleeds and let them stack on the receiver, which made it worth +8 waves by itself. It now passes the strongest single bleed and refreshes instead of stacking.
+- Smite's damage was being lost: every hit site does `hp -= dmg * resistMult(…)`, which reads HP before the multiplier runs, so a change made inside `resistMult` got overwritten. The damage is now queued and applied later in the same tick.
+
+Sanctuary's shield refill is capped at once per second to avoid reintroducing the v5.26 "shield out-regens every leak" problem. All magnitudes live in one table (`ART_FX`).
+
+**Testing:** new 11th bot `artifactCollector` holds all 12 artifacts through a long run (reached wave 300, 0 findings). Full suite: 0 findings.
+
 ## v7.1 — 2026-12-13
 
 **Physical / Magic damage types.** Every direct hit is now Physical or Magic: towers by their lineage, the hero by its archetype, summons by whoever summoned them. Each archetype keeps at least one tower of the other type (Warrior: Aegis Ward, Consecration Spire; Archer: Permafrost Pylon; Mage: Grave Tower, Ossuary), so no line is locked into one type. **Armored** creeps now resist Physical, and a new **Runed** affix resists Magic: −55% from the matching type, never immune. The four affixes (Armored, Runed, Warded, Splitter) roll 25% each. Damage-over-time is untyped, and Warded works as before. The type shows in the tower and Build tooltips, creep tooltips, How to Play, and a new Runed badge (drawn in code until real art is embedded).
