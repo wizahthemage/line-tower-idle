@@ -5,6 +5,15 @@ preserved below exactly as it was written in ROADMAP.md (running notes, newest a
 
 <!-- NEW-ENTRIES -->
 
+## v7.1 — 2026-12-13
+
+**Physical / Magic damage types.** Every direct hit is now Physical or Magic: towers by their lineage, the hero by its archetype, summons by whoever summoned them. Each archetype keeps at least one tower of the other type (Warrior: Aegis Ward, Consecration Spire; Archer: Permafrost Pylon; Mage: Grave Tower, Ossuary), so no line is locked into one type. **Armored** creeps now resist Physical, and a new **Runed** affix resists Magic: −55% from the matching type, never immune. The four affixes (Armored, Runed, Warded, Splitter) roll 25% each. Damage-over-time is untyped, and Warded works as before. The type shows in the tower and Build tooltips, creep tooltips, How to Play, and a new Runed badge (drawn in code until real art is embedded).
+- *Balance check:* a seeded probe with six-tower boards and no hero showed the base falling at the same wave before and after (all-physical 61, all-magic 63, mixed 64–65). Resisted creeps walk measurably further on a single-type board. The resistance strength is one constant (`RESIST_MULT`) to tune after playtesting.
+
+**Milestone log (Stats screen).** The first time each of 14 milestones happens on a map, the game records active play time, wall-clock time since the map started, and game time. The milestones are waves 10/25/50/100/250, each hero tier, first Rebuild/Transcend/Ascend Beyond, first artifact, and the first base fall. A Copy button produces a pasteable log for tuning the pacing. On saves from before this version, milestones already reached are marked "before tracking" rather than given misleading times.
+
+Full 10-bot regression: 0 findings.
+
 ## v7.0 — 2026-12-13
 
 A "fresh eyes" pass: protect the work, cut the file size, then five player-facing and dev-facing additions.
