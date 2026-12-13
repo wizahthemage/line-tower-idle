@@ -12,3 +12,5 @@ desktop.ini
 Assets/
 # per-machine Claude Code permissions
 .claude/settings.local.json
+# local Claude Code tooling config (machine-specific paths) — not part of the published site
+.claude/
