@@ -5,6 +5,26 @@ preserved below exactly as it was written in ROADMAP.md (running notes, newest a
 
 <!-- NEW-ENTRIES -->
 
+## v7.0 — 2026-12-13
+
+A "fresh eyes" pass: protect the work, cut the file size, then five player-facing and dev-facing additions.
+
+**Foundation**
+- **Version control.** The project is now a git repo. Before this, every backup lived in a session temp folder — and that folder had already been wiped, taking the art scripts and all earlier backups with it. Raw art masters (`Assets/`, ~270 MB) stay out of git on purpose; every shipped image is inside `linetd.html`.
+- **Tools rebuilt in `tools/`:** sprite background removal + hole check, an embed helper, a WebP compression pass, and a small local dev server (`tools/README.md`).
+- **Docs split.** The 1,000-line running changelog moved out of ROADMAP.md (143 KB → ~50 KB) into this file.
+
+**Smaller game file: 9.94 MB → 2.98 MB**
+- All 142 embedded images re-encoded as WebP at the size they're actually drawn (hero portraits 256→192 px, which still covers 2× screens; status/projectile badges 128→64). Alpha is exact; checked side-by-side at 1:1 and 3× zoom. Removed the unused `TOWER_ICON_DATA` block (dead since v5.37).
+
+**New**
+- **Background music.** Generative ambient soundtrack synthesized in Web Audio — no audio files. A different mood per map (Straight: D dorian, Loop: A phrygian, Winding: E lydian). Off/Low/Medium/High in Options (default Low); **M** toggles it in-game; fades out when the tab is hidden.
+- **Daily Challenge.** One run a day from the title screen, the same map and modifier for everyone: fresh start, no meta progression, no prestige, Normal difficulty, ends when the base first falls. Your score is that wave; retries are unlimited and your best counts. Five modifiers rotate so all 15 map/modifier combinations come up every 15 days.
+- **Install as an app (PWA).** Manifest, icons and an offline-capable service worker; an Install button appears on the title screen when the browser supports it. Needs the game served over https (e.g. GitHub Pages) — opening the file directly still works exactly as before.
+- **`?debug=path` overlay** (dev): waypoint centerline, path edges, numbered waypoint coordinates, tile numbers and the cursor position in waypoint units, for lining up future map art in one pass.
+
+**Verification:** full 10-bot regression 0 findings; real-save isolation for the Daily Challenge checked directly; offline launch tested by stopping the server and reloading; music rendered offline and measured (no clipping, Medium peaks around −19 dBFS); preview WAVs in `tools/out/` (not committed).
+
 ## History through v6.10 (moved from ROADMAP.md in v7.0)
 
 **Current version: v6.10** (2026-07-18). Jumped from v3.18 straight to v4.0 — the per-map
