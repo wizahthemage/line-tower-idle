@@ -5,6 +5,28 @@ preserved below exactly as it was written in ROADMAP.md (running notes, newest a
 
 <!-- NEW-ENTRIES -->
 
+## v7.7 — 2026-12-13
+
+Fixes the post-Tier-5 runaway found by the v7.6 endgame sims, and re-tunes the rift ladder per map.
+
+**The runaway was the Inferno Tower.** Both Inferno upgrade paths multiplied burn damage (×1.3 and ×1.4 per level, ×1.82 per level pair). Every other tower grows ×1.35–1.55 per pair. By upgrade level ~290 a maxed Inferno hit about **10²⁰ times harder** than the next-best tower, as area damage. Any board that leaned on it outgrew creep HP permanently after Tier 5: pacing sims reached waves 1,000–80,000, and the rift ladder fell in minutes. This was found by switching off the hero, artifacts, constellation and towers one at a time (towers alone carried it), then comparing every tower's damage growth per level.
+- **Wildfire** burn growth goes from 1.3 to 1.08 per level; it's now mainly the splash path. **Slow Burn** goes from 1.4 to 1.38. Combined that's ≈1.49 per level pair, in line with Cannon and Sniper. Inferno is weaker at every upgrade level (about 7× less burn at level 10), but simulated time to Tier 5 is unchanged (32–47 min).
+- Peak waves after Tier 5 now settle at **540–700 on every map**, instead of running into the thousands.
+
+**Rift ladder per map.** Boards on longer paths hold more waves (Loop ~150–200 more than Straight at the same point in time), so rift-tier targets now rise with path length: Straight +0, Winding +105, Loop +150 waves. The Oblivion moves up one rung, to a "tier 7" target, so it needs long-term growth rather than one strong run.
+
+**Simulated minutes to the Oblivion** (goal policy):
+
+| Map | Warrior | Mage | Archer |
+|---|---|---|---|
+| Straight | 140 | 120 | 100 |
+| Winding | 106 | 175 | 60 |
+| Loop | 162 | 89 | 83 |
+
+Hard takes 166, and checking in every 5 minutes takes 85. In v7.6, Loop and Winding took 43–57 minutes, about 10 minutes after Tier 5.
+
+Full 11-bot regression: 0 findings.
+
 ## v7.6 — 2026-12-13
 
 From the enjoyment review: a destination after Tier 5, plus four polish items.

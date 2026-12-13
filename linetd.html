@@ -436,7 +436,7 @@
 </div>
 
 <div id="topbar">
-  <div class="title">Line Tower Idle <small>v7.6</small></div>
+  <div class="title">Line Tower Idle <small>v7.7</small></div>
   <div class="topbar-controls">
     <button id="btn-skip">Skip ▸</button>
     <button id="btn-speed">1× Speed</button>
@@ -1000,12 +1000,16 @@ const TOWER_TYPES = {
     dmg: 5, range: 2.2, rate: 1.1, splash: 1.0, slow: 0, dot: { kind: "burn", dps: 12, dur: 3 },
     desc: "Splash of fire that leaves creeps burning.",
     paths: [
+      // v7.7: burn growth 1.3 → 1.08. With both paths multiplying burn damage (1.3 × 1.4 = 1.82 per
+      // level pair, vs 1.4-1.55 for every other tower), a maxed Inferno hit ~10^20× harder than the
+      // next-best tower by level ~290, and AoE on top. That alone let boards outrun creep HP forever
+      // after Tier 5 (waves 1,000-80,000 in pacing sims). Now 1.08 × 1.38 ≈ 1.49, in line with Cannon/Sniper.
       { name: "Wildfire", cm: 1.3, grow: 1.75,
         blurb: "Splash radius ↑↑, burn damage ↑",
-        apply: (s, lv) => { s.splash += 0.25 * lv; s.dotDps *= growPow(1.3, lv); } },
+        apply: (s, lv) => { s.splash += 0.25 * lv; s.dotDps *= growPow(1.08, lv); } },
       { name: "Slow Burn", cm: 1.25, grow: 1.7,
         blurb: "Burn duration ↑↑, burn damage ↑↑",
-        apply: (s, lv) => { s.dotDur += 0.5 * lv; s.dotDps *= growPow(1.4, lv); } },
+        apply: (s, lv) => { s.dotDur += 0.5 * lv; s.dotDps *= growPow(1.38, lv); } },
     ],
   },
 };
@@ -2380,14 +2384,22 @@ function breakStreak() {
 // Calibrated (v7.6 pacing sims): a Tier-5 board holding its wall can kill a ~20x boss of roughly
 // wave 400 by ~50 min, 465 by ~90 min, 480 by ~150 min, 575 by ~240 min. So Rift Tier 5 (wave 460)
 // lands around 1.5-2 h and the Oblivion (wave 500 plus its resistance phases) around 3-4 h.
-const RIFT_WAVE0 = 260, RIFT_WAVE_STEP = 40, RIFT_HP_MULT = 20, RIFT_TIER_MAX = 30, OBLIVION_UNLOCK_TIER = 5, OBLIVION_TIER_EQUIV = 6, MASTERY_STEP = 0.1;
+const RIFT_WAVE0 = 260, RIFT_WAVE_STEP = 40, RIFT_HP_MULT = 20, RIFT_TIER_MAX = 30, OBLIVION_UNLOCK_TIER = 5, OBLIVION_TIER_EQUIV = 7, MASTERY_STEP = 0.1;
 function masteryStars() {
   if (G.daily) return 0; // the Daily Challenge stays a level playing field
   let n = 0; for (const k in (G.mastery || {})) n += G.mastery[k] || 0;
   return n;
 }
 function masteryMult() { return 1 + MASTERY_STEP * masteryStars(); }
-function riftTierWave(t) { return RIFT_WAVE0 + RIFT_WAVE_STEP * t; }
+// v7.7: longer paths sit higher on the ladder. Boards on Loop (path 3.4× Straight's) hold ~150-200
+// more waves than on Straight at the same point in time (pacing sims), so the same tier targets
+// fell within ~10 min of Tier 5 there. Offset: Straight +0, Winding ~+105, Loop +150.
+const RIFT_REF_PATH_LEN = 16.5, RIFT_LONG_PATH_LEN = 56.94, RIFT_LONG_PATH_BONUS = 150;
+function riftMapWaveBonus() {
+  const r = Math.max(1, activeMap().totalLen / RIFT_REF_PATH_LEN);
+  return Math.round(RIFT_LONG_PATH_BONUS * Math.log(r) / Math.log(RIFT_LONG_PATH_LEN / RIFT_REF_PATH_LEN));
+}
+function riftTierWave(t) { return RIFT_WAVE0 + RIFT_WAVE_STEP * t + riftMapWaveBonus(); }
 function riftTierHp(t) { return creepHp(riftTierWave(t)) * RIFT_HP_MULT; }
 function oblivionUnlocked() { return (G.riftBest || 0) >= OBLIVION_UNLOCK_TIER; }
 function bossAlive() { return creeps.some((c) => c.hp > 0 && (c.rift || c.capstone)); }
@@ -5322,7 +5334,7 @@ function renderRiftLadder(riftBtn) {
         <button class="rt-dn" ${t <= 1 ? "disabled" : ""} style="width:28px;">◀</button>
         <b style="min-width:22px;text-align:center;font-size:14px;">${t}</b>
         <button class="rt-up" ${t >= maxSel ? "disabled" : ""} style="width:28px;">▶</button>
-        <span style="color:var(--dim);">best cleared: ${best} · boss HP <b style="color:var(--text)">${fmt(riftTierHp(t))}</b> (a wave-${riftTierWave(t)} creep ×${RIFT_HP_MULT}) · +${50 * (t - 1)}% shards${t > best ? " · <b style='color:var(--gold)'>first clear: +" + 3 * t + " of every shard</b>" : ""}</span>
+        <span style="color:var(--dim);">best cleared: ${best} · boss HP <b style="color:var(--text)">${fmt(riftTierHp(t))}</b> (a wave-${riftTierWave(t)} creep ×${RIFT_HP_MULT}${riftMapWaveBonus() ? ", +" + riftMapWaveBonus() + " waves for this map's longer path" : ""}) · +${50 * (t - 1)}% shards${t > best ? " · <b style='color:var(--gold)'>first clear: +" + 3 * t + " of every shard</b>" : ""}</span>
       </div>
       <button class="action prestige ob-btn" ${oblivionUnlocked() && G.reachedT5 && !bossAlive() && (G.riftCd || 0) <= 0 ? "" : "disabled"}>${oblivionUnlocked()
         ? `☠️ Summon the Oblivion <span class="sub">Three phases: resists Physical, then Magic, then speeds up. Beat it to master this map${(G.capstoneWins || 0) ? " (beaten " + G.capstoneWins + "×)" : ""}</span>`
