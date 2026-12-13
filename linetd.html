@@ -1,6 +1,13 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
 <title>Line Tower Idle</title>
+<!-- install-as-app (PWA). Harmless when the file is opened directly from disk: these just 404. -->
+<link rel="manifest" href="manifest.webmanifest" />
+<meta name="theme-color" content="#0d1117" />
+<link rel="icon" type="image/png" href="icons/icon-192.png" />
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <style>
   :root {
     --bg: #0d1117;
@@ -303,6 +310,12 @@
   }
   #btn-title-options { right: 18px; }
   #btn-title-tutorial { left: 18px; }
+  #btn-title-install {
+    position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%);
+    padding: 8px 16px; border-radius: 8px; border: 1px solid var(--blue); background: var(--panel);
+    color: var(--text); font-weight: 700; font-size: 12px; cursor: pointer;
+  }
+  #btn-title-install[hidden] { display: none; }
   .tutorial-row { display: flex; gap: 12px; align-items: flex-start; padding: 9px 4px; border-bottom: 1px solid var(--line); }
   .tutorial-row:last-child { border-bottom: none; }
   .tutorial-icon { font-size: 20px; line-height: 1; flex: none; width: 26px; text-align: center; }
@@ -414,6 +427,7 @@
   <div class="title-logo">Line Tower Idle</div>
   <div class="title-sub">Choose a map to play or continue</div>
   <div id="title-maps"></div>
+  <button id="btn-title-install" hidden>📲 Install as app</button>
 </div>
 
 <div id="topbar">
@@ -5488,4 +5502,25 @@ if (location.search.indexOf("bots=1") !== -1) {
   s.src = "bots.js";
   document.head.appendChild(s);
 }
+// install-as-app (PWA): the service worker (sw.js) makes the game launch offline once it's been
+// loaded online. Only possible when served over http(s) — opening the file straight from disk
+// skips all of this. The bot harness skips it too so test runs never touch the cache.
+if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol) && location.search.indexOf("bots=1") === -1) {
+  navigator.serviceWorker.register("sw.js").catch(() => {}); // a missing sw.js just means no offline support
+}
+// The browser fires beforeinstallprompt when the game is installable and not installed yet; hold
+// onto it and show our own button instead of relying on players spotting the address-bar icon.
+let deferredInstall = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault(); deferredInstall = e;
+  $("btn-title-install").hidden = false;
+});
+$("btn-title-install").onclick = async () => {
+  if (!deferredInstall) return;
+  deferredInstall.prompt();
+  const choice = await deferredInstall.userChoice;
+  deferredInstall = null; $("btn-title-install").hidden = true;
+  if (choice.outcome === "accepted") toast("📲 Installed — launch it from your apps", "#3fb950");
+};
+window.addEventListener("appinstalled", () => { $("btn-title-install").hidden = true; });
 </script>
