@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Line Tower Idle — compress embedded art</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f1418; --panel:#161d23; --line:#26313a; --text:#d6dde3; --dim:#8b98a9; --ok:#3fb950; --warn:#e3b341; }
+  body { margin:0; padding:24px 28px; background:var(--bg); color:var(--text); font:14px/1.5 system-ui, sans-serif; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  p { color:var(--dim); max-width:72ch; margin:4px 0 16px; }
+  button { background:#1f6feb; color:#fff; border:0; border-radius:6px; padding:8px 16px; font:inherit; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  button:focus-visible { outline:2px solid #fff; outline-offset:2px; }
+  #status { margin:12px 0; font-variant-numeric:tabular-nums; }
+  table { border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  th, td { padding:4px 12px; border-bottom:1px solid var(--line); text-align:right; }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--dim); font-weight:600; }
+  tfoot td { font-weight:700; border-top:2px solid var(--line); }
+</style>
+</head>
+<body>
+<h1>Compress embedded art</h1>
+<p>Re-encodes every image embedded in <code>linetd.html</code> as WebP at its block's target size (never
+  upscaling, and only keeping a result that's actually smaller). The result is saved to
+  <code>tools/out/compressed-art.json</code> through the dev server; then run
+  <code>tools\apply-compressed-art.ps1</code> to write it into the game. Safe to re-run: art that's already
+  small WebP just comes back unchanged.</p>
+<button id="go">Compress</button>
+<div id="status" role="status" aria-live="polite"></div>
+<table id="report" hidden>
+  <thead><tr><th>Block</th><th>Images</th><th>Size (px)</th><th>Before</th><th>After</th><th>Saved</th></tr></thead>
+  <tbody></tbody><tfoot></tfoot>
+</table>
+<script>
+// Max edge in px per block. The game canvas is devicePixelRatio-aware, so a board sprite drawn
+// at ~85 CSS px on a 2x screen needs ~170 real px — 192 keeps it sharp. DOM icons and the tiny
+// status/projectile badges (12-16 CSS px) need far less.
+const TARGET = {
+  HERO_SPRITE_DATA: 192, HERO_SPRITE_DATA_FEMALE: 192, TOWER_ART_DATA: 192, MONSTER_DATA: 192,
+  EMBLEM_DATA: 128, ICON_DATA: 128, STATUS_ICON_DATA: 64, PROJECTILE_ART_DATA: 64,
+  BOARD_BG_DATA: 1600,
+};
+const OPAQUE = new Set(["BOARD_BG_DATA"]);       // no alpha: lower quality is invisible here
+const QUALITY = { opaque: 0.82, alpha: 0.9 };
+
+// Same parsing rules as tools/art-common.ps1 (Get-ArtEntries)
+function parseEntries(text) {
+  const out = []; let block = null;
+  for (const line of text.split(/\r?\n/)) {
+    if (line.length < 400) {
+      let m = line.match(/^const (\w+_DATA(?:_\w+)?) = \{\s*$/); if (m) { block = m[1]; continue; }
+      if (block && /^\};/.test(line)) { block = null; continue; }
+    }
+    let m = block && line.match(/^\s+(\w+): "(data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+)/);
+    if (m) { out.push({ block, key: m[1], uri: m[2] }); continue; }
+    m = line.match(/^(\w+_DATA(?:_\w+)?)\.(\w+) = "(data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+)/);
+    if (m) out.push({ block: m[1], key: m[2], uri: m[3] });
+  }
+  return out;
+}
+
+const load = (src) => new Promise((ok, fail) => { const im = new Image(); im.onload = () => ok(im); im.onerror = fail; im.src = src; });
+
+async function reencode(e) {
+  const im = await load(e.uri);
+  const max = TARGET[e.block] || Math.max(im.naturalWidth, im.naturalHeight);
+  const scale = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
+  const w = Math.round(im.naturalWidth * scale), h = Math.round(im.naturalHeight * scale);
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(im, 0, 0, w, h);
+  const uri = c.toDataURL("image/webp", OPAQUE.has(e.block) ? QUALITY.opaque : QUALITY.alpha);
+  if (!uri.startsWith("data:image/webp")) throw new Error("this browser can't encode WebP");
+  return { uri: uri.length < e.uri.length ? uri : e.uri, w, h, from: `${im.naturalWidth}` };
+}
+
+const kb = (n) => (n / 1024).toLocaleString(undefined, { maximumFractionDigits: 0 }) + " KB";
+
+document.getElementById("go").onclick = async (ev) => {
+  const btn = ev.currentTarget, status = document.getElementById("status");
+  btn.disabled = true;
+  try {
+    status.textContent = "Reading linetd.html…";
+    const entries = parseEntries(await (await fetch("../linetd.html", { cache: "no-store" })).text());
+    const result = {}, stats = {};
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      status.textContent = `Encoding ${i + 1} / ${entries.length}: ${e.block}.${e.key}`;
+      const r = await reencode(e);
+      (result[e.block] ||= {})[e.key] = r.uri;
+      const s = (stats[e.block] ||= { n: 0, before: 0, after: 0, sizes: new Set() });
+      s.n++; s.before += e.uri.length; s.after += r.uri.length; s.sizes.add(`${r.from}→${Math.max(r.w, r.h)}`);
+    }
+    status.textContent = "Saving tools/out/compressed-art.json…";
+    const res = await fetch("/__save?name=compressed-art.json", { method: "POST", body: JSON.stringify(result) });
+    if (!res.ok) throw new Error("save failed — is tools/devserver.ps1 running? (HTTP " + res.status + ")");
+
+    const body = document.querySelector("#report tbody"); body.innerHTML = "";
+    let tb = 0, ta = 0, tn = 0;
+    for (const [b, s] of Object.entries(stats).sort((x, y) => y[1].before - x[1].before)) {
+      tb += s.before; ta += s.after; tn += s.n;
+      body.insertAdjacentHTML("beforeend", `<tr><td>${b}</td><td>${s.n}</td><td>${[...s.sizes].join(", ")}</td><td>${kb(s.before)}</td><td>${kb(s.after)}</td><td>${Math.round(100 - 100 * s.after / s.before)}%</td></tr>`);
+    }
+    document.querySelector("#report tfoot").innerHTML = `<tr><td>Total</td><td>${tn}</td><td></td><td>${kb(tb)}</td><td>${kb(ta)}</td><td>${Math.round(100 - 100 * ta / tb)}%</td></tr>`;
+    document.getElementById("report").hidden = false;
+    status.textContent = "Saved. Now run tools\\apply-compressed-art.ps1.";
+    window.__compressSummary = { images: tn, beforeKB: Math.round(tb / 1024), afterKB: Math.round(ta / 1024),
+      blocks: Object.fromEntries(Object.entries(stats).map(([b, s]) => [b, { n: s.n, beforeKB: Math.round(s.before / 1024), afterKB: Math.round(s.after / 1024), sizes: [...s.sizes] }])) };
+  } catch (err) {
+    status.textContent = "Failed: " + err.message;
+    window.__compressSummary = { error: err.message };
+  } finally { btn.disabled = false; }
+};
+</script>
+</body>
+</html>

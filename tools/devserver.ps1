@@ -14,7 +14,7 @@
   powershell -ExecutionPolicy Bypass -File tools\devserver.ps1
   powershell -ExecutionPolicy Bypass -File tools\devserver.ps1 -Port 9000   # default is 8731
 #>
-param([int] $Port = 8731)
+param([int] $Port = $(if ($env:PORT) { [int]$env:PORT } else { 8731 }))
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $outDir = Join-Path $PSScriptRoot 'out'
