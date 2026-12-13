@@ -1528,7 +1528,7 @@ function freshState() {
     difficulty: "normal", // easy / normal / hard — scales creep HP & bounty
     hardcore: false,    // if true, 0 lives = full run reset (game over) instead of wave-setback
     // lifetime stats & achievements — preserved across all resets (see keepMeta)
-    stats: { kills: 0, towersBuilt: 0, rebuilds: 0, transcends: 0, ascendsBeyond: 0, bestWave: 1, goldAllTime: 0, startedAt: now() },
+    stats: { kills: 0, towersBuilt: 0, rebuilds: 0, transcends: 0, ascendsBeyond: 0, bestWave: 1, goldAllTime: 0, startedAt: now(), activeSec: 0, gameSec: 0, baseFalls: 0, milestones: {} },
     achieved: {},       // set of unlocked achievement ids
     lastSeen: now(),
     startedAt: now(),
@@ -2826,6 +2826,7 @@ function spawnFromTower(t, spawn) {
 function onDefeat() {
   sfxDefeat();
   if (G.daily) { endDailyRun(); return; } // a daily attempt ends at the first fall — that wave is the score
+  if (G.stats) G.stats.baseFalls = (G.stats.baseFalls || 0) + 1;
   if (G.hardcore) {
     // hardcore: the run is over — reset to wave 1 (meta currencies survive)
     const reachedWave = G.wave;
@@ -2853,6 +2854,7 @@ function onDefeat() {
 // ---------- main update ----------
 function tick(dt) {
   G.runElapsed = (G.runElapsed || 0) + dt;
+  if (G.stats) G.stats.gameSec = (G.stats.gameSec || 0) + dt; // lifetime simulated time (milestone log)
   // passive income (with the high-speed gold bonus)
   addGold(G.income * incomeMult() * speedGoldMult() * dt);
 
@@ -3862,6 +3864,10 @@ function loop() {
   const t = now();
   let dt = (t - lastT) / 1000;
   lastT = t;
+  // active play time for the milestone log: requestAnimationFrame doesn't run in a hidden tab, so
+  // this only counts time the map is actually on screen; the 1s cap ignores sleep/resume gaps
+  if (G.stats && !G.daily) G.stats.activeSec = (G.stats.activeSec || 0) + Math.min(dt, 1);
+  checkMilestones();
   dt = Math.min(dt, 0.1); // avoid huge jumps
   if (gameSpeed > maxSpeed()) { gameSpeed = maxSpeed(); updateSpeedBtn(); } // e.g. after a Rebuild
   if (!G.paused) {
@@ -4345,12 +4351,100 @@ function openStats() {
       ["Transcends", fmt(st.transcends || 0)],
       ["Essence (lifetime)", fmt(G.essenceEarned || 0)],
       ["Aether (lifetime)", fmt(G.aetherEarned || 0)],
-      ["Play time", fmtTimeLong((now() - (st.startedAt || now())) / 1000)],
+      ["Active play time", fmtDur(st.activeSec || 0)],
+      ["Since this map started", fmtTimeLong((now() - (st.startedAt || now())) / 1000)],
     ];
     body.innerHTML = rows.map(([k, v]) =>
       `<div style="display:flex;justify-content:space-between;padding:7px 4px;border-bottom:1px solid var(--line);font-size:13px;">
          <span style="color:var(--dim);">${k}</span><b style="font-variant-numeric:tabular-nums;">${v}</b></div>`).join("");
+    if (!G.daily) renderMilestones(body);
   });
+}
+
+// ---------- milestone log: turns real play into pacing data ----------
+// The 2-3 hour pacing target (v5.2) was only ever checked in simulation. This records, the
+// first time each milestone happens on a map, how much ACTIVE play it took (tab open and
+// visible on this map), wall-clock time since the map started (includes offline/away time),
+// and simulated game time — so a playtest produces numbers to tune against instead of a
+// feeling. Lives in G.stats, which every prestige tier already carries forward.
+const MILESTONES = [
+  { id: "wave10", name: "Wave 10", check: () => G.stats.bestWave >= 10 },
+  { id: "tier2", name: "Hero reaches Tier 2", check: () => heroTierNow() >= 2 },
+  { id: "wave25", name: "Wave 25", check: () => G.stats.bestWave >= 25 },
+  { id: "rebuild", name: "First Rebuild", check: () => G.stats.rebuilds >= 1 },
+  { id: "tier3", name: "Hero reaches Tier 3", check: () => heroTierNow() >= 3 },
+  { id: "wave50", name: "Wave 50", check: () => G.stats.bestWave >= 50 },
+  { id: "transcend", name: "First Transcend", check: () => G.stats.transcends >= 1 },
+  { id: "tier4", name: "Hero reaches Tier 4", check: () => heroTierNow() >= 4 },
+  { id: "artifact", name: "First artifact", check: () => Object.keys(G.artifacts || {}).length > 0 },
+  { id: "wave100", name: "Wave 100", check: () => G.stats.bestWave >= 100 },
+  { id: "tier5", name: "Hero reaches Tier 5", check: () => heroTierNow() >= 5 },
+  { id: "ascendBeyond", name: "First Ascend Beyond", check: () => (G.stats.ascendsBeyond || 0) >= 1 },
+  { id: "wave250", name: "Wave 250", check: () => G.stats.bestWave >= 250 },
+  { id: "baseFall", name: "Base falls for the first time", check: () => (G.stats.baseFalls || 0) >= 1 },
+];
+// minutes:seconds under an hour (early milestones land minutes apart), hours:minutes beyond
+function fmtDur(s) { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m ${String(s % 60).padStart(2, "0")}s`; }
+function heroTierNow() { return (CLASS_TREE[G.heroClass] && CLASS_TREE[G.heroClass].tier) || 1; }
+// runs every frame from loop() — fourteen cheap checks, recording each milestone only once
+function checkMilestones() {
+  const st = G.stats;
+  if (!st || G.daily) return;
+  if (!st.milestones) {
+    // a save from before v7.1: anything already achieved can't be timed, so mark it rather than
+    // stamping it with today's numbers (which would read as "took 40 hours")
+    st.milestones = {};
+    for (const m of MILESTONES) if (m.check()) st.milestones[m.id] = { before: true };
+    st.activeSec = st.activeSec || 0; st.gameSec = st.gameSec || 0;
+  }
+  for (const m of MILESTONES) {
+    if (st.milestones[m.id] || !m.check()) continue;
+    st.milestones[m.id] = { active: Math.round(st.activeSec), wall: Math.round((now() - st.startedAt) / 1000), game: Math.round(st.gameSec), wave: G.wave, at: now() };
+  }
+}
+function milestoneLogText() {
+  const st = G.stats, ms = st.milestones || {};
+  const mapName = MAPS[G.mapId] ? MAPS[G.mapId].name : G.mapId;
+  const ver = (document.querySelector("#topbar .title small") || {}).textContent || "";
+  const lines = [`Line Tower Idle ${ver} — milestone log`, `Map: ${mapName} · Difficulty: ${diff().name}${G.hardcore ? " (Hardcore)" : ""} · Copied ${new Date().toLocaleString()}`,
+    `Active play so far: ${fmtDur(st.activeSec || 0)} · Since map start: ${fmtDur((now() - st.startedAt) / 1000)}`, "",
+    "Milestone | Active play | Since start | Game time | Wave"];
+  for (const m of MILESTONES) {
+    const r = ms[m.id];
+    lines.push(m.name + " | " + (!r ? "—" : r.before ? "before tracking started" : `${fmtDur(r.active)} | ${fmtDur(r.wall)} | ${fmtDur(r.game)} | ${r.wave}`));
+  }
+  return lines.join("\n");
+}
+function renderMilestones(body) {
+  const ms = G.stats.milestones || {};
+  const head = document.createElement("div");
+  head.style.cssText = "margin:14px 0 4px;font-weight:700;font-size:13px;";
+  head.textContent = "⏱️ Milestones";
+  const note = document.createElement("div");
+  note.style.cssText = "color:var(--dim);font-size:12px;margin-bottom:6px;";
+  note.textContent = "How much active play each first took on this map. Copy the log and send it over to help tune the pacing.";
+  const table = document.createElement("div");
+  table.innerHTML = MILESTONES.map((m) => {
+    const r = ms[m.id];
+    const v = !r ? `<span style="color:var(--dim);">—</span>` : r.before ? `<span style="color:var(--dim);">before tracking</span>`
+            : `${fmtDur(r.active)} <span style="color:var(--dim);font-weight:400;">· wave ${fmt(r.wave)}</span>`;
+    return `<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 4px;border-bottom:1px solid var(--line);font-size:12.5px;">
+      <span style="color:${r ? "var(--text)" : "var(--dim)"};">${m.name}</span><b style="font-variant-numeric:tabular-nums;white-space:nowrap;">${v}</b></div>`;
+  }).join("");
+  const copy = document.createElement("button"); copy.className = "action"; copy.textContent = "📋 Copy milestone log";
+  copy.onclick = () => {
+    const text = milestoneLogText();
+    const fallback = () => {
+      const ta = document.createElement("textarea"); ta.value = text; ta.style.cssText = "position:fixed;opacity:0;";
+      document.body.appendChild(ta); ta.select();
+      let ok = false; try { ok = document.execCommand("copy"); } catch (e) {} // returns false (not throws) when blocked
+      toast(ok ? "Milestone log copied" : "Copy failed — your browser blocked clipboard access", ok ? "#3fb950" : "#f85149");
+      ta.remove();
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => toast("Milestone log copied", "#3fb950")).catch(fallback);
+    else fallback();
+  };
+  body.append(head, note, table, copy);
 }
 function openAchievements() {
   openMenuModal("🏆 Achievements", (body) => {
