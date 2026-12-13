@@ -316,6 +316,11 @@
     color: var(--text); font-weight: 700; font-size: 12px; cursor: pointer;
   }
   #btn-title-install[hidden] { display: none; }
+  .title-daily-card { border-color: var(--blue) !important; margin-top: 6px; }
+  #topbar.daily .title::after {
+    content: "📅 Daily"; margin-left: 8px; padding: 1px 7px; border-radius: 20px; font-size: 10px;
+    font-weight: 700; letter-spacing: .03em; color: var(--blue); border: 1px solid var(--blue); vertical-align: middle;
+  }
   .tutorial-row { display: flex; gap: 12px; align-items: flex-start; padding: 9px 4px; border-bottom: 1px solid var(--line); }
   .tutorial-row:last-child { border-bottom: none; }
   .tutorial-icon { font-size: 20px; line-height: 1; flex: none; width: 26px; text-align: center; }
@@ -707,10 +712,10 @@ function scheduleMusicEighth(ctx, t) {
     musicNote(ctx, t, midiHz(moodNote(m, deg, -1)), span, { type: "sine", vol: 0.07, attack: 1.2, release: 2.0, wet: 0.2 });
   }
   // sparse bells on the off-chance, never twice in a row, drawn from the current chord + a passing tone
-  if (music.eighth % 2 === 0 || Math.random() < 0.3) {
-    if (Math.random() < music.mood.bells && !music.bellLast) {
+  if (music.eighth % 2 === 0 || realRandom() < 0.3) {
+    if (realRandom() < music.mood.bells && !music.bellLast) {
       const m = music.mood, deg = m.prog[(music.chord - 1 + m.prog.length) % m.prog.length];
-      const pick = [0, 2, 4, 5, 7][Math.floor(Math.random() * 5)];
+      const pick = [0, 2, 4, 5, 7][Math.floor(realRandom() * 5)];
       musicNote(ctx, t, midiHz(moodNote(m, deg + pick, 2)), 2.4, { type: "triangle", vol: 0.04, attack: 0.006, release: 2.39, wet: 0.85 });
       music.bellLast = true;
     } else music.bellLast = false;
@@ -1655,7 +1660,10 @@ function astralAetherGainMult() { return 1 + (G.astralEarned || 0) * 0.4; }
 // a slower future-aether-climb) means the reset always leaves you strictly stronger in
 // combat than before, even mid-cycle.
 function astralDmgBonus() { return softCap(G.astralEarned || 0, 1e4) * 0.05; }
-function dmgMult() { return 1 + essenceBonus() + astralDmgBonus() + totalArtifactBonus(); }
+function dmgMult() {
+  const dm = dailyMod();
+  return (1 + essenceBonus() + astralDmgBonus() + totalArtifactBonus()) * ((dm && dm.dmg) || 1);
+}
 function incomeMult() { return (1 + essenceBonus()) * (1 + aetherGoldBonus()); } // all gold earning uses this
 // three tiers of "send" units — each adds flat income and drops that monster on your lane.
 // higher tiers are a bit more gold-efficient and give tougher (higher-bounty) creeps.
@@ -1949,7 +1957,8 @@ function updateAutomation(dt) {
 function towerCost(type) {
   const def = TOWER_TYPES[type];
   const built = countTowers(type);
-  return Math.max(1, Math.floor(def.cost * Math.pow(def.costGrow, built) * shopTowerCostMult()));
+  const dm = dailyMod();
+  return Math.max(1, Math.floor(def.cost * Math.pow(def.costGrow, built) * shopTowerCostMult() * ((dm && dm.towerCost) || 1)));
 }
 function countTowers(type) {
   let n = 0;
@@ -2474,7 +2483,10 @@ const DIFFICULTY = {
   normal: { name: "Normal", hp: 1.0, bounty: 1.0 },
   hard:   { name: "Hard",   hp: 1.6, bounty: 1.3 },
 };
-function diff() { return DIFFICULTY[G.difficulty] || DIFFICULTY.normal; }
+function diff() {
+  const base = DIFFICULTY[G.difficulty] || DIFFICULTY.normal, m = dailyMod();
+  return m ? { name: base.name, hp: base.hp * (m.hp || 1), bounty: base.bounty * (m.bounty || 1) } : base;
+}
 // HP growth rate is deliberately set closer to creepBounty's 11%/wave than the old 15% —
 // see ROADMAP.md's "Difficulty curve" backlog entry for the wave-50+ investigation this
 // tuning came out of. The old 15%-vs-11% gap widened forever with no cap (unlike affix
@@ -2813,6 +2825,7 @@ function spawnFromTower(t, spawn) {
 
 function onDefeat() {
   sfxDefeat();
+  if (G.daily) { endDailyRun(); return; } // a daily attempt ends at the first fall — that wave is the score
   if (G.hardcore) {
     // hardcore: the run is over — reset to wave 1 (meta currencies survive)
     const reachedWave = G.wave;
@@ -3950,7 +3963,7 @@ const ACHIEVEMENTS = [
   { id: "rift1",    name: "Riftwalker",      desc: "Clear an Astral Rift boss", check: () => (G.stats.riftsCleared || 0) >= 1 },
 ];
 function checkAchievements() {
-  if (!G.achieved || !G.stats) return;
+  if (!G.achieved || !G.stats || G.daily) return; // daily runs start from zero every time — no achievement spam
   for (const a of ACHIEVEMENTS) {
     if (!G.achieved[a.id] && a.check()) {
       G.achieved[a.id] = true;
@@ -4003,14 +4016,14 @@ function openOptions(accountOnly) {
     mk("Gold pop-ups", "Floating +gold text over defeated units.", () => G.showGoldPops, (v) => G.showGoldPops = v);
     mk("Attack effects", "Shot/arc visuals from firing towers. OFF just hides them — combat still works identically.", () => !G.hideAttackEffects, (v) => G.hideAttackEffects = !v);
     mk("Hero combat", "OFF = pure turrets-only play (hero won't attack or take taps). You can still ascend to unlock class towers.", () => G.heroEnabled, (v) => { G.heroEnabled = v; refreshSide(); });
-    if (!accountOnly) {
+    if (!accountOnly && !G.daily) { // daily runs fix difficulty + hardcore, so scores compare
       mk("Hardcore mode", "0 lives on this map = GAME OVER (run resets to wave 1). Meta is kept.", () => G.hardcore, (v) => G.hardcore = v);
     }
     mk("Colorblind-safe colors", "Swaps red/green-reliant colors (HP bar, status rings) for a blue/orange-safe palette.", () => G.colorblindMode, (v) => { G.colorblindMode = v; applyColorblindMode(); });
     mk("Female hero sprites", "Uses the female art variant for the hero token on the board instead of the male default.", () => G.heroGender === "female", (v) => { G.heroGender = v ? "female" : "male"; });
     mk("Board grid lines", "Thin lines at every tile boundary, overlaid on the board background.", () => G.showGrid, (v) => G.showGrid = v);
 
-    if (!accountOnly) {
+    if (!accountOnly && !G.daily) {
       // difficulty selector (cycles Easy / Normal / Hard) — per-map, so only shown in-run
       const db = document.createElement("button"); db.className = "action";
       const order = ["easy", "normal", "hard"];
@@ -4064,7 +4077,7 @@ function openOptions(accountOnly) {
     // save transfer — Export needs a specific map's data loaded, so it's in-run only;
     // Import is self-contained (writes straight to the right map's file) either way
     const sep = document.createElement("div"); sep.style.cssText = "margin-top:6px;border-top:1px solid var(--line);padding-top:8px;";
-    if (!accountOnly) {
+    if (!accountOnly && !G.daily) { // a daily attempt is not a map save; nothing to export
       const ex = document.createElement("button"); ex.className = "action"; ex.textContent = "⬆️ Export Save"; ex.onclick = exportSave;
       sep.appendChild(ex);
     }
@@ -4403,9 +4416,12 @@ function buildTitleScreen() {
     row.appendChild(btn);
     wrap.appendChild(row);
   }
+  wrap.appendChild(buildDailyCard());
 }
 function goToTitleScreen() {
   titleScreenActive = true;
+  useDailyRandom(false);
+  $("topbar").classList.remove("daily");
   creeps = []; shots = []; floats = []; bags = []; entities = [];
   selectedCell = null; selectedTower = null; movingKey = null;
   $("topbar").style.display = "none";
@@ -4417,6 +4433,8 @@ function goToTitleScreen() {
 function enterMap(id) {
   if (!titleScreenActive) save(); // persist whatever map we're leaving first
   titleScreenActive = false;
+  useDailyRandom(false);
+  $("topbar").classList.remove("daily");
   const resuming = load(id);
   applyTheme(); applyColorblindMode(); applyUiScale();
   creeps = []; shots = []; floats = []; bags = []; entities = [];
@@ -4435,10 +4453,141 @@ function enterMap(id) {
     toast("⚠️ A corrupted save value was found and reset to 0 — sorry about that. Everything else loaded fine.", "#f0883e");
   }
 }
+// ---------- Daily Challenge ----------
+// One run per calendar day (local time), the same for every player: today's map and modifier
+// come from a hash of the date. It's a fresh start with no meta progression (no shop, artifacts,
+// Constellation or prestige — so a veteran and a new player compete on equal footing), Normal
+// difficulty, and the run ends the first time the base falls. Score = the wave you fell on.
+// Retries are unlimited; your best for the day counts. Lives in its own localStorage keys, never
+// in a map save — save() routes here whenever G.daily is set.
+const DAILY_RUN_KEY = SAVE_KEY + "_daily_run";         // the in-progress attempt (today only)
+const DAILY_HISTORY_KEY = SAVE_KEY + "_daily_history"; // { "2026-12-13": bestWave, ... }
+const DAILY_MODS = [
+  { id: "goldrush",  name: "Gold Rush",        desc: "Creeps drop 60% more gold, but have 35% more HP.", bounty: 1.6, hp: 1.35 },
+  { id: "thrifty",   name: "Thrifty Builders", desc: "Towers cost 30% less, but creeps drop 20% less gold.", towerCost: 0.7, bounty: 0.8 },
+  { id: "irontide",  name: "Iron Tide",        desc: "Start with 4× gold, but creeps have 25% more HP.", startGold: 4, hp: 1.25 },
+  { id: "leantimes", name: "Lean Times",       desc: "Creeps drop 30% less gold, but have 20% less HP.", bounty: 0.7, hp: 0.8 },
+  { id: "overdrive", name: "Overdrive",        desc: "Towers deal 40% more damage, but cost 40% more.", dmg: 1.4, towerCost: 1.4 },
+];
+const realRandom = Math.random.bind(Math); // the unseeded original, restored when leaving a daily
+function localDateKey(d) { d = d || new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+// FNV-1a, then a murmur3 finalizer: dates differ by a character or two, and raw FNV leaves those
+// differences in correlated bits (one modifier came up 10 days in 30, another once) until mixed
+function hashString(s) {
+  let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16;
+  return h >>> 0;
+}
+// Map and modifier come from a fixed rotation, not the hash: map cycles every 3 days and modifier
+// every 5, so both change daily and all 15 combinations show up exactly once per 15 days (pure
+// hashing clumped — one map 15 days of 30, same combo two days running ~20 times a year). The
+// hash only seeds the RNG.
+const DAILY_MAP_ORDER = ["straight", "winding", "loop"];
+const DAILY_MOD_ORDER = ["goldrush", "leantimes", "overdrive", "thrifty", "irontide"];
+function dailyInfo(dateKey) {
+  dateKey = dateKey || localDateKey();
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const day = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(2026, 0, 1)) / 86400000);
+  const pos = (n) => ((day % n) + n) % n; // stays valid for dates before the epoch too
+  const mapIds = DAILY_MAP_ORDER.filter((id) => MAPS[id]);
+  const mod = DAILY_MODS.find((x) => x.id === DAILY_MOD_ORDER[pos(DAILY_MOD_ORDER.length)]);
+  return { date: dateKey, seed: hashString("lti-daily-" + dateKey), mapId: mapIds[pos(mapIds.length)], mod };
+}
+// called from hot paths (every hit via dmgMult, every spawn via diff), so cache per date
+let dailyModCache = { date: null, mod: null };
+function dailyMod() {
+  if (!G.daily) return null;
+  if (dailyModCache.date !== G.daily) dailyModCache = { date: G.daily, mod: dailyInfo(G.daily).mod };
+  return dailyModCache.mod;
+}
+function dailyHistory() { try { return JSON.parse(localStorage.getItem(DAILY_HISTORY_KEY)) || {}; } catch (e) { return {}; } }
+function readDailyRun() { try { return JSON.parse(localStorage.getItem(DAILY_RUN_KEY)); } catch (e) { return null; } }
+// seeded RNG (mulberry32) so each attempt starts from the same rolls — creep affixes, bosses and
+// bag drops line up across retries until your own choices make the runs diverge. State lives in
+// G so a resumed attempt carries on where it left off.
+function useDailyRandom(on) {
+  Math.random = on ? () => {
+    let t = (G.dailyRng = (G.dailyRng + 0x6D2B79F5) >>> 0);
+    t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  } : realRandom;
+}
+function enterDaily(forceNew) {
+  if (!titleScreenActive) save();
+  titleScreenActive = false;
+  const info = dailyInfo();
+  let account = {}; try { account = JSON.parse(localStorage.getItem(ACCOUNT_KEY)) || {}; } catch (e) {}
+  const run = forceNew ? null : readDailyRun();
+  const resuming = !!(run && run.date === info.date && run.state && !run.state.dailyOver);
+  G = Object.assign(freshState(), account, resuming ? run.state : {});
+  G.daily = info.date; G.mapId = info.mapId; G.difficulty = "normal"; G.hardcore = false;
+  if (!resuming) { G.dailyRng = info.seed; G.gold *= info.mod.startGold || 1; G.dailyOver = false; }
+  useDailyRandom(true);
+  $("topbar").classList.add("daily");
+  applyTheme(); applyColorblindMode(); applyUiScale();
+  creeps = []; shots = []; floats = []; bags = []; entities = [];
+  selectedCell = null; selectedTower = null; movingKey = null;
+  $("title-screen").style.display = "none";
+  $("topbar").style.display = "";
+  $("main").style.display = "";
+  resize();
+  // no applyOffline(): offline time advances waves without simulating any combat, which would be
+  // a free score here. A daily attempt just waits, paused, wherever you left it.
+  if (!resuming) startWave(); else setPaused(true);
+  updatePauseBtn(); updateSpeedBtn();
+  refreshSide();
+  toast(`📅 Daily Challenge — ${MAPS[info.mapId].name} · ${info.mod.name}: ${info.mod.desc}`, "#56d0ff");
+}
+// called from onDefeat() instead of the usual wave setback
+function endDailyRun() {
+  const wave = G.wave, hist = dailyHistory(), prevBest = hist[G.daily] || 0;
+  hist[G.daily] = Math.max(prevBest, wave);
+  // keep the last 60 days so the file stays small
+  const keys = Object.keys(hist).sort(); while (keys.length > 60) delete hist[keys.shift()];
+  try { localStorage.setItem(DAILY_HISTORY_KEY, JSON.stringify(hist)); } catch (e) {}
+  G.dailyOver = true; save();
+  creeps = []; floats = []; bags = []; entities = [];
+  setPaused(true);
+  const newBest = wave > prevBest;
+  showModal("📅 Daily Challenge over",
+    `Your base fell at <b style="color:var(--blue)">wave ${wave}</b>.<br/>` +
+    (newBest ? (prevBest ? `🏆 New best for today (was wave ${prevBest}).` : `That's your score for today.`)
+             : `Today's best is still <b>wave ${prevBest}</b>.`) +
+    `<br/><br/>Retry as many times as you like — only your best counts. A new challenge starts at midnight.`,
+    [{ label: "Back to Title", fn: () => { hideModal(); goToTitleScreen(); } },
+     { label: "Try Again", primary: true, fn: () => { hideModal(); enterDaily(true); } }]);
+}
+// consecutive days played, ending today (or yesterday, so an unplayed today doesn't read as 0)
+function dailyStreak() {
+  const hist = dailyHistory(), d = new Date();
+  if (!hist[localDateKey(d)]) d.setDate(d.getDate() - 1);
+  let n = 0; while (hist[localDateKey(d)]) { n++; d.setDate(d.getDate() - 1); }
+  return n;
+}
+function buildDailyCard() {
+  const info = dailyInfo(), map = getMapData(info.mapId), hist = dailyHistory(), best = hist[info.date];
+  const run = readDailyRun(), inProgress = run && run.date === info.date && run.state && !run.state.dailyOver;
+  const streak = dailyStreak();
+  const card = document.createElement("div");
+  card.className = "title-map-card title-daily-card";
+  const status = inProgress ? `In progress · wave ${run.state.wave}` + (best ? ` · best ${best}` : "")
+               : best ? `Best today: wave ${best}` : "Not played yet today";
+  card.innerHTML = mapSketchSvg(map, 96, 54)
+    + `<span style="flex:1;"><b style="font-size:14px;">📅 Daily Challenge</b>
+        <span style="display:block;font-size:12px;color:var(--dim);">${map.name} · <b style="color:var(--blue)">${info.mod.name}</b> — ${info.mod.desc}</span>
+        <span style="display:block;font-size:12px;color:var(--dim);">${status}${streak > 1 ? ` · 🔥 ${streak}-day streak` : ""}</span></span>`;
+  const btn = document.createElement("button");
+  btn.textContent = inProgress ? "Continue" : best ? "Play Again" : "Play";
+  btn.onclick = () => enterDaily(false);
+  card.appendChild(btn);
+  return card;
+}
+
 // in-run "Maps" button: save current progress and go back to the title screen
 function returnToTitle() {
   showModal("Return to map select?",
-    `Your progress on <b>${MAPS[G.mapId] ? MAPS[G.mapId].name : G.mapId}</b> is saved — come back anytime.`,
+    G.daily ? `Your Daily Challenge attempt is saved — pick it back up anytime today (it waits, paused).`
+            : `Your progress on <b>${MAPS[G.mapId] ? MAPS[G.mapId].name : G.mapId}</b> is saved — come back anytime.`,
     [
       { label: "Cancel", fn: hideModal },
       { label: "Return to Map Select", primary: true, fn: () => {
@@ -4626,6 +4775,7 @@ function confirmRestart() {
     [{ label: "Cancel", fn: hideModal }, { label: "Restart", primary: true, fn: restartRun }]);
 }
 function openPrestige() {
+  if (G.daily) { toast("📅 Prestige is off in the Daily Challenge — it's one run, start to finish.", "#56d0ff"); return; }
   openMenuModal("⭐ Prestige", (body) => {
     const pe = pendingEssence(), pa = pendingAether(), pas = pendingAstral();
     const momentumPct = Math.round((momentumMult() - 1) * 100);
@@ -5277,7 +5427,9 @@ function save() {
   try {
     const { account, mapState } = splitSaveData(G);
     localStorage.setItem(ACCOUNT_KEY, JSON.stringify(account));
-    localStorage.setItem(mapSaveKey(G.mapId || "straight"), JSON.stringify(mapState));
+    // a Daily Challenge attempt must never overwrite the real save for the map it borrows
+    if (G.daily) localStorage.setItem(DAILY_RUN_KEY, JSON.stringify({ date: G.daily, state: mapState }));
+    else localStorage.setItem(mapSaveKey(G.mapId || "straight"), JSON.stringify(mapState));
   } catch (e) {}
 }
 // loads the shared account file only — used before a map is chosen, so the title screen
